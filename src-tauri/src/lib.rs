@@ -89,6 +89,7 @@ pub fn run() {
         let settings = app.state::<AppState>().settings.get();
         runtime::autostart::apply_launch_at_startup(app.handle(), settings.launch_at_startup);
         let _ = runtime::hotkeys::register_hotkeys(app.handle().clone());
+        runtime::window::place_widget_bottom_center(app.handle());
         tauri::async_runtime::block_on(runtime::window::ensure_onboarding_if_needed(
             app.handle(),
             settings.onboarding_completed,
