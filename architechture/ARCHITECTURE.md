@@ -27,7 +27,9 @@ Living map for agents: how OpenPood is structured, where work lands, and which b
 │   │   └── main.rs
 │   ├── capabilities/            # Tauri v2 ACL (default.json)
 │   └── tauri.conf.json
-├── architechture/adr/           # Architecture docs (this file)
+├── architechture/
+│   ├── ARCHITECTURE.md          # This system map
+│   └── adr/                     # Numbered ADRs (why we chose X)
 ├── .agents/skills/              # Canonical Tauri + OpenSpec skills
 ├── AGENTS.md                    # Always-on agent rules + pointers
 ├── README.md
@@ -207,3 +209,18 @@ See `README.md`. Typecheck: `npm run typecheck`. Rust check: `cargo check` in `s
 | Brownfield IPC | Default Tauri command/event bridge (vs Isolation pattern) |
 | Pipeline | Rust path from audio bytes to pasted/translated text |
 | Capability | Tauri v2 permission grant for a window/webview |
+| ADR | Architecture Decision Record — why we chose X (see `adr/README.md`) |
+
+## 12. Architecture Decision Records
+
+Decisions kept for development history — one file per choice so we remember what we did and why. Index: [adr/README.md](adr/README.md).
+
+| ID | Decision |
+|----|----------|
+| [0001](adr/0001-brownfield-ipc-typeless.md) | Brownfield IPC via `typeless` |
+| [0002](adr/0002-multi-window-widget-main.md) | Multi-window widget + `main` |
+| [0003](adr/0003-dpapi-api-key.md) | DPAPI for API keys |
+| [0004](adr/0004-omit-cdylib.md) | Omit `cdylib` |
+| [0005](adr/0005-updater-deferred.md) | Updater deferred |
+
+When a structural choice changes, add `adr/NNNN-….md` and link it here. Do not silently edit an Accepted ADR — mark Superseded and point at the replacement.
