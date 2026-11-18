@@ -1,7 +1,44 @@
-# Tauri + React + Typescript
+# OpenPood (Tauri)
 
-This template should help get you started developing with Tauri, React and Typescript in Vite.
+Voice dictation for Windows: hold a hotkey, speak, and the text is pasted at your cursor.
 
-## Recommended IDE Setup
+This is the Tauri 2 + React port of the Electron OpenPood app.
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+## Stack
+
+- Frontend: React 19, TypeScript, Vite, Tailwind CSS v4, DaisyUI
+- Desktop: Tauri 2 (Rust)
+- Platform: Windows 10/11 (MVP)
+
+## Develop
+
+```bash
+npm install
+npm run tauri dev
+```
+
+On Windows, prefer the MSVC Rust toolchain when Visual Studio Build Tools are installed (`rustup default stable-x86_64-pc-windows-msvc`). MinGW works for release/dev after omitting `cdylib`, but MSVC avoids linker quirks.
+
+## Build
+
+```bash
+npm run tauri build
+```
+
+Installer output is under `src-tauri/target/release/bundle/nsis/`.
+
+## MVP features
+
+- Dictate / Translate global hotkeys
+- Floating recording widget
+- Dashboard (Home, History, Dictionary, Settings, Onboarding)
+- STT providers: OpenRouter, OpenAI, Gemini, ElevenLabs, custom OpenAI-compatible
+- Windows paste via PowerShell Win32 host
+- Tray, autostart, single-instance
+- Encrypted API key (DPAPI) and history
+
+## Out of scope (this MVP)
+
+- Auto-updater
+- App profiles page
+- OpenPud data migration

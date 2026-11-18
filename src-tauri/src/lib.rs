@@ -1,14 +1,126 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+mod app_state;
+mod commands;
+mod crypto;
+mod pipeline;
+mod runtime;
+mod storage;
+mod windows_host;
+
+use app_state::AppState;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::Manager;
+
+pub fn notify_failure(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| e.to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    runtime::hotkeys::on_global_shortcut_event(app, shortcut, event.state);
+                })
+                .build(),
+        )
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            let handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = runtime::window::open_or_focus_main(&handle, "/").await;
+            });
+        }));
+
+    builder = builder.setup(|app| {
+        let handle = app.handle().clone();
+        let state = AppState::new(handle.clone());
+        app.manage(state);
+        app.manage(runtime::hotkeys::HotkeyRegistry::new());
+
+        let open_item = MenuItem::with_id(app, "open_dashboard", "Open Dashboard", true, None::<&str>)?;
+        let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+        let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+
+        let mut tray_builder = TrayIconBuilder::new()
+            .menu(&tray_menu)
+            .tooltip("OpenPood")
+            .show_menu_on_left_click(false);
+        if let Some(icon) = app.default_window_icon() {
+            tray_builder = tray_builder.icon(icon.clone());
+        }
+        let _tray = tray_builder
+            .on_menu_event(|app, event| match event.id.as_ref() {
+                "open_dashboard" => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = runtime::window::open_or_focus_main(&app, "/").await;
+                    });
+                }
+                "quit" => {
+                    app.exit(0);
+                }
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    ..
+                } = event
+                {
+                    let app = tray.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = runtime::window::open_or_focus_main(&app, "/").await;
+                    });
+                }
+            })
+            .build(app)?;
+
+        let settings = app.state::<AppState>().settings.get();
+        runtime::autostart::apply_launch_at_startup(app.handle(), settings.launch_at_startup);
+        let _ = runtime::hotkeys::register_hotkeys(app.handle().clone());
+        tauri::async_runtime::block_on(runtime::window::ensure_onboarding_if_needed(
+            app.handle(),
+            settings.onboarding_completed,
+        ));
+        Ok(())
+    });
+
+    builder
+        .invoke_handler(tauri::generate_handler![
+            commands::settings::get_settings,
+            commands::settings::set_settings,
+            commands::transcription::run_transcription,
+            commands::transcription::cancel_transcription,
+            commands::transcription::set_recording_state,
+            commands::transcription::report_recording_error,
+            commands::history::list_history,
+            commands::history::history_stats,
+            commands::history::clear_history,
+            commands::dictionary::list_dictionary,
+            commands::dictionary::set_dictionary,
+            commands::dictionary::list_corrections,
+            commands::dictionary::set_corrections,
+            commands::window::open_main_window,
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

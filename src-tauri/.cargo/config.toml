@@ -1,0 +1,3 @@
+# Desktop Windows build uses the active host toolchain (gnu or msvc).
+# Prefer MSVC when Visual Studio Build Tools are installed to avoid MinGW
+# "export ordinal too large" failures in debug cdylib links.

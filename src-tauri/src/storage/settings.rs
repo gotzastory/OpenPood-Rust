@@ -1,0 +1,322 @@
+use std::fs;
+use std::path::PathBuf;
+
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+
+use crate::crypto::{decrypt_api_key, encrypt_api_key};
+use crate::runtime::{self, validate_api_base_url, MAX_RECORDING_SEC};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub api_key: String,
+    pub api_base_url: String,
+    pub model: String,
+    pub hotkey: String,
+    pub language: String,
+    pub mic_device_id: String,
+    pub launch_at_startup: bool,
+    pub play_sound: bool,
+    pub max_duration_sec: u32,
+    pub onboarding_completed: bool,
+    pub strip_fillers_enabled: bool,
+    pub ai_polish_enabled: bool,
+    pub chat_model: String,
+    pub translate_hotkey: String,
+    pub translate_target_lang: String,
+    pub save_history: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RendererSettings {
+    pub api_key: String,
+    pub has_api_key: bool,
+    pub api_base_url: String,
+    pub model: String,
+    pub hotkey: String,
+    pub language: String,
+    pub mic_device_id: String,
+    pub launch_at_startup: bool,
+    pub play_sound: bool,
+    pub max_duration_sec: u32,
+    pub onboarding_completed: bool,
+    pub strip_fillers_enabled: bool,
+    pub ai_polish_enabled: bool,
+    pub chat_model: String,
+    pub translate_hotkey: String,
+    pub translate_target_lang: String,
+    pub save_history: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredSettings {
+    #[serde(default)]
+    api_key_encrypted: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(flatten)]
+    rest: AppSettingsSansKey,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppSettingsSansKey {
+    api_base_url: String,
+    model: String,
+    hotkey: String,
+    language: String,
+    mic_device_id: String,
+    launch_at_startup: bool,
+    play_sound: bool,
+    max_duration_sec: u32,
+    onboarding_completed: bool,
+    strip_fillers_enabled: bool,
+    ai_polish_enabled: bool,
+    chat_model: String,
+    translate_hotkey: String,
+    translate_target_lang: String,
+    save_history: bool,
+}
+
+fn default_stored() -> StoredSettings {
+    StoredSettings {
+        api_key_encrypted: String::new(),
+        api_key: None,
+        rest: AppSettingsSansKey {
+            api_base_url: "https://openrouter.ai/api/v1".into(),
+            model: "openai/whisper-large-v3-turbo".into(),
+            hotkey: "Control+Space".into(),
+            language: String::new(),
+            mic_device_id: String::new(),
+            launch_at_startup: false,
+            play_sound: true,
+            max_duration_sec: 120,
+            onboarding_completed: false,
+            strip_fillers_enabled: true,
+            ai_polish_enabled: false,
+            chat_model: "google/gemini-3.5-flash-lite".into(),
+            translate_hotkey: "Control+Alt+T".into(),
+            translate_target_lang: "en".into(),
+            save_history: true,
+        },
+    }
+}
+
+fn config_path() -> PathBuf {
+    super::store_directory().join("config.json")
+}
+
+pub struct SettingsStore {
+    path: PathBuf,
+    stored: RwLock<StoredSettings>,
+}
+
+impl SettingsStore {
+    pub fn load() -> Self {
+        let _ = super::ensure_store_dir();
+        let path = config_path();
+        let stored = if path.exists() {
+            match fs::read_to_string(&path) {
+                Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| default_stored()),
+                Err(_) => default_stored(),
+            }
+        } else {
+            default_stored()
+        };
+        let store = Self {
+            path,
+            stored: RwLock::new(stored),
+        };
+        store.migrate_legacy_api_key();
+        store
+    }
+
+    fn migrate_legacy_api_key(&self) {
+        let mut stored = self.stored.write();
+        if let Some(legacy) = stored.api_key.take() {
+            if !legacy.is_empty() && stored.api_key_encrypted.is_empty() {
+                if let Ok(enc) = encrypt_api_key(&legacy) {
+                    stored.api_key_encrypted = enc;
+                }
+            }
+        }
+        if stored.api_key.is_some() {
+            stored.api_key = None;
+            let _ = self.persist(&stored);
+        }
+    }
+
+    fn persist(&self, stored: &StoredSettings) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(stored)
+            .map_err(|_| "บันทึกการตั้งค่าไม่สำเร็จ กรุณาตรวจสอบพื้นที่และสิทธิ์เขียนไฟล์".to_string())?;
+        fs::write(&self.path, json)
+            .map_err(|_| "บันทึกการตั้งค่าไม่สำเร็จ กรุณาตรวจสอบพื้นที่และสิทธิ์เขียนไฟล์".to_string())
+    }
+
+    fn to_app_settings(stored: &StoredSettings) -> AppSettings {
+        let mut duration = stored.rest.max_duration_sec;
+        if duration == 0 {
+            duration = 120;
+        }
+        duration = duration.min(MAX_RECORDING_SEC);
+        let api_key = decrypt_api_key(&stored.api_key_encrypted);
+        AppSettings {
+            api_key,
+            api_base_url: stored.rest.api_base_url.clone(),
+            model: stored.rest.model.clone(),
+            hotkey: stored.rest.hotkey.clone(),
+            language: stored.rest.language.clone(),
+            mic_device_id: stored.rest.mic_device_id.clone(),
+            launch_at_startup: stored.rest.launch_at_startup,
+            play_sound: stored.rest.play_sound,
+            max_duration_sec: duration,
+            onboarding_completed: stored.rest.onboarding_completed,
+            strip_fillers_enabled: stored.rest.strip_fillers_enabled,
+            ai_polish_enabled: stored.rest.ai_polish_enabled,
+            chat_model: stored.rest.chat_model.clone(),
+            translate_hotkey: stored.rest.translate_hotkey.clone(),
+            translate_target_lang: stored.rest.translate_target_lang.clone(),
+            save_history: stored.rest.save_history,
+        }
+    }
+
+    pub fn get(&self) -> AppSettings {
+        let stored = self.stored.read();
+        Self::to_app_settings(&stored)
+    }
+
+    pub fn get_renderer(&self) -> RendererSettings {
+        let s = self.get();
+        RendererSettings {
+            api_key: String::new(),
+            has_api_key: !s.api_key.is_empty(),
+            api_base_url: s.api_base_url,
+            model: s.model,
+            hotkey: s.hotkey,
+            language: s.language,
+            mic_device_id: s.mic_device_id,
+            launch_at_startup: s.launch_at_startup,
+            play_sound: s.play_sound,
+            max_duration_sec: s.max_duration_sec,
+            onboarding_completed: s.onboarding_completed,
+            strip_fillers_enabled: s.strip_fillers_enabled,
+            ai_polish_enabled: s.ai_polish_enabled,
+            chat_model: s.chat_model,
+            translate_hotkey: s.translate_hotkey,
+            translate_target_lang: s.translate_target_lang,
+            save_history: s.save_history,
+        }
+    }
+
+    pub fn set(&self, partial: serde_json::Value) -> Result<AppSettings, String> {
+        let obj = partial
+            .as_object()
+            .ok_or_else(|| "invalid settings payload".to_string())?;
+        let mut stored = self.stored.write();
+
+        if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
+            if api_key.len() > 4096 {
+                return Err("API key ยาวเกินขีดจำกัด".into());
+            }
+            stored.api_key_encrypted = encrypt_api_key(api_key)?;
+            stored.api_key = None;
+        }
+
+        macro_rules! str_field {
+            ($key:expr, $field:ident) => {
+                if let Some(value) = obj.get($key).and_then(|v| v.as_str()) {
+                    if value.len() > 2048 {
+                        return Err("ค่าการตั้งค่ายาวเกินขีดจำกัด".into());
+                    }
+                    stored.rest.$field = value.to_string();
+                }
+            };
+        }
+
+        macro_rules! bool_field {
+            ($key:expr, $field:ident) => {
+                if let Some(value) = obj.get($key).and_then(|v| v.as_bool()) {
+                    stored.rest.$field = value;
+                }
+            };
+        }
+
+        if let Some(value) = obj.get("apiBaseUrl").and_then(|v| v.as_str()) {
+            if value.len() > 2048 {
+                return Err("ค่าการตั้งค่ายาวเกินขีดจำกัด".into());
+            }
+            if let Some(err) = validate_api_base_url(value) {
+                return Err(err.into());
+            }
+            stored.rest.api_base_url = value.to_string();
+        }
+
+        str_field!("model", model);
+        str_field!("hotkey", hotkey);
+        str_field!("language", language);
+        str_field!("micDeviceId", mic_device_id);
+        bool_field!("launchAtStartup", launch_at_startup);
+        bool_field!("playSound", play_sound);
+        if let Some(value) = obj.get("maxDurationSec").and_then(|v| v.as_u64()) {
+            let val = value as u32;
+            if val < 1 || val > MAX_RECORDING_SEC {
+                return Err(format!(
+                    "เวลาอัดเสียงต้องอยู่ระหว่าง 1–{} วินาที",
+                    MAX_RECORDING_SEC
+                ));
+            }
+            stored.rest.max_duration_sec = val;
+        }
+        bool_field!("onboardingCompleted", onboarding_completed);
+        bool_field!("stripFillersEnabled", strip_fillers_enabled);
+        bool_field!("aiPolishEnabled", ai_polish_enabled);
+        str_field!("chatModel", chat_model);
+        str_field!("translateHotkey", translate_hotkey);
+        str_field!("translateTargetLang", translate_target_lang);
+        bool_field!("saveHistory", save_history);
+
+        self.persist(&stored)?;
+        Ok(Self::to_app_settings(&stored))
+    }
+}
+
+pub fn is_eleven_labs(settings: &AppSettings) -> bool {
+    settings
+        .api_base_url
+        .trim_end_matches('/')
+        .eq(runtime::ELEVENLABS_API_BASE)
+}
+
+pub fn is_gemini(settings: &AppSettings) -> bool {
+    settings
+        .api_base_url
+        .trim_end_matches('/')
+        .eq(runtime::GEMINI_API_BASE)
+}
+
+impl From<AppSettings> for RendererSettings {
+    fn from(s: AppSettings) -> Self {
+        RendererSettings {
+            api_key: String::new(),
+            has_api_key: !s.api_key.is_empty(),
+            api_base_url: s.api_base_url,
+            model: s.model,
+            hotkey: s.hotkey,
+            language: s.language,
+            mic_device_id: s.mic_device_id,
+            launch_at_startup: s.launch_at_startup,
+            play_sound: s.play_sound,
+            max_duration_sec: s.max_duration_sec,
+            onboarding_completed: s.onboarding_completed,
+            strip_fillers_enabled: s.strip_fillers_enabled,
+            ai_polish_enabled: s.ai_polish_enabled,
+            chat_model: s.chat_model,
+            translate_hotkey: s.translate_hotkey,
+            translate_target_lang: s.translate_target_lang,
+            save_history: s.save_history,
+        }
+    }
+}

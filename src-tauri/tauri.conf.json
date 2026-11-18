@@ -1,35 +1,66 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "openpood-rust",
+  "productName": "OpenPood",
   "version": "0.1.0",
-  "identifier": "com.thana.openpood-rust",
+  "identifier": "com.openpood.desktop",
   "build": {
-    "beforeDevCommand": "bun run dev",
+    "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "bun run build",
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
+    "withGlobalTauri": false,
     "windows": [
       {
-        "title": "openpood-rust",
-        "width": 800,
-        "height": 600
+        "label": "widget",
+        "title": "OpenPood Widget",
+        "url": "index.html",
+        "width": 280,
+        "height": 72,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": true,
+        "shadow": false
       }
     ],
     "security": {
       "csp": null
+    },
+    "trayIcon": {
+      "iconPath": "icons/icon.png",
+      "iconAsTemplate": false,
+      "tooltip": "OpenPood"
     }
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": "nsis",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "http": {
+      "scope": [
+        "https://**",
+        "http://localhost/**",
+        "http://127.0.0.1/**",
+        "http://[::1]/**"
+      ]
+    }
   }
 }

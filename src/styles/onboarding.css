@@ -1,0 +1,67 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Segoe UI', system-ui, sans-serif;
+  --color-ink: #0b1218;
+  --color-ink-raised: #0b1218;
+  --color-paper: #ffffff;
+  --color-blue: #0055ff;
+}
+
+.ob-root {
+  color-scheme: dark;
+}
+.ob-root :is(input, select, .ob-provider-card) {
+  background: color-mix(in srgb, var(--color-paper) 5%, var(--color-ink));
+}
+.ob-root :is(button, input, select):focus-visible {
+  outline: 2px solid var(--color-paper);
+  outline-offset: 4px;
+}
+.ob-root .text-paper\/55 {
+  color: color-mix(in srgb, var(--color-paper) 72%, var(--color-ink));
+}
+.ob-root canvas { max-width: 100%; }
+.ob-root .text-blue { color: var(--color-paper); }
+.ob-root button { min-height: 44px; }
+.ob-root select { color-scheme: dark; }
+.ob-root select option { background: var(--color-ink); color: var(--color-paper); }
+.ob-root .ob-provider-card[aria-pressed="true"] {
+  border-color: var(--color-blue);
+  background: color-mix(in srgb, var(--color-blue) 15%, var(--color-ink));
+}
+
+.ob-panel {
+  outline: none;
+  animation: ob-in 240ms ease-out both;
+}
+
+@keyframes ob-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ob-waveform {
+  --ob-wave-duration: 0.8s;
+  --ob-wave-stagger: -35ms;
+}
+
+.ob-waveform-bar {
+  transform-origin: bottom;
+  animation: ob-wave var(--ob-wave-duration) ease-in-out infinite;
+}
+
+@keyframes ob-wave {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-panel, .ob-waveform-bar { animation: none; }
+}
