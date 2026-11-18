@@ -23,6 +23,13 @@ using System.Text;
 using System.Runtime.InteropServices;
 public static class OpenPoodNative {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
   [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
@@ -89,6 +96,27 @@ public static class OpenPoodNative {
       throw new InvalidOperationException("input injection blocked");
     }
   }
+  // Windows blocks bare SetForegroundWindow from a background host — attach input queues first.
+  public static bool RestoreForeground(IntPtr target) {
+    if (target == IntPtr.Zero || !IsWindow(target)) return false;
+    if (GetForegroundWindow() == target) return true;
+    if (IsIconic(target)) ShowWindow(target, 9);
+    IntPtr fg = GetForegroundWindow();
+    uint thisThread = GetCurrentThreadId();
+    uint unused = 0;
+    uint targetThread = GetWindowThreadProcessId(target, out unused);
+    uint fgThread = 0;
+    if (fg != IntPtr.Zero) fgThread = GetWindowThreadProcessId(fg, out unused);
+    bool attachedTarget = false;
+    bool attachedFg = false;
+    if (targetThread != 0 && targetThread != thisThread) attachedTarget = AttachThreadInput(thisThread, targetThread, true);
+    if (fgThread != 0 && fgThread != thisThread && fgThread != targetThread) attachedFg = AttachThreadInput(thisThread, fgThread, true);
+    BringWindowToTop(target);
+    bool ok = SetForegroundWindow(target);
+    if (attachedFg) AttachThreadInput(thisThread, fgThread, false);
+    if (attachedTarget) AttachThreadInput(thisThread, targetThread, false);
+    return ok && GetForegroundWindow() == target;
+  }
 }
 "@
 $out = [Console]::Out
@@ -115,11 +143,19 @@ while ($true) {
         if ($commandParts.Length -ne 3 -or $commandParts[1] -notmatch '^[1-9][0-9]*$' -or $commandParts[2] -notmatch '^[0-9]+$') { throw 'invalid paste target' }
         if ([OpenPoodNative]::GetClipboardSequenceNumber() -ne [uint32]$commandParts[2]) {
           $out.WriteLine("$id ok clipboard-changed")
-        } elseif ([OpenPoodNative]::GetForegroundWindow().ToInt64() -ne [int64]$commandParts[1]) {
-          $out.WriteLine("$id ok focus-changed")
         } else {
-          [OpenPoodNative]::CtrlV()
-          $out.WriteLine("$id ok pasted")
+          $target = [IntPtr]([int64]$commandParts[1])
+          if ([OpenPoodNative]::GetForegroundWindow().ToInt64() -ne [int64]$commandParts[1]) {
+            if (-not [OpenPoodNative]::RestoreForeground($target)) {
+              $out.WriteLine("$id ok focus-changed")
+            } else {
+              [OpenPoodNative]::CtrlV()
+              $out.WriteLine("$id ok pasted")
+            }
+          } else {
+            [OpenPoodNative]::CtrlV()
+            $out.WriteLine("$id ok pasted")
+          }
         }
       }
       'clipboard' {
@@ -292,7 +328,7 @@ impl WinHostHandle {
         tauri::async_runtime::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                reader_host.handle_line(&line);
+                reader_host.handle_line(&line).await;
             }
             reader_host.fail_all("win host exited");
         });
@@ -318,12 +354,9 @@ impl WinHostHandle {
         }
     }
 
-    fn handle_line(&self, line: &str) {
+    async fn handle_line(&self, line: &str) {
         if line == "ready" {
-            let inner = self.inner.clone();
-            tauri::async_runtime::spawn(async move {
-                inner.lock().await.ready = true;
-            });
+            self.inner.lock().await.ready = true;
             return;
         }
         let (id_str, rest) = match line.split_once(' ') {
@@ -334,7 +367,7 @@ impl WinHostHandle {
             return;
         };
         let pending = {
-            let mut guard = self.inner.blocking_lock();
+            let mut guard = self.inner.lock().await;
             guard.pending.remove(&id)
         };
         let Some(pending) = pending else {

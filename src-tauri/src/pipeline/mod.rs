@@ -147,7 +147,7 @@ fn maybe_notify_paste(state: &AppState, paste: &crate::windows_host::paste::Past
     let (title, body) = match paste.reason.as_deref() {
         Some("target-unknown") => (
             "ยืนยันหน้าต่างปลายทางไม่ได้",
-            "ไม่พบหน้าต่างปลายทาง กรุณาคัดลอกข้อความจาก History",
+            "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง",
         ),
         Some("focus-changed") => (
             "ยืนยันหน้าต่างปลายทางไม่ได้",

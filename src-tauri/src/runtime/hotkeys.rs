@@ -10,7 +10,9 @@ use crate::runtime::tauri_accelerator;
 use crate::windows_host::capture_foreground;
 
 pub struct HotkeyRegistry {
-    modes: Mutex<HashMap<String, String>>,
+    /// Keyed by `Shortcut::id()` — input strings like `Ctrl+Space` do not match
+    /// `shortcut.to_string()` (`control+Space`), so string lookup silently no-ops.
+    modes: Mutex<HashMap<u32, String>>,
 }
 
 impl HotkeyRegistry {
@@ -21,14 +23,13 @@ impl HotkeyRegistry {
     }
 
     pub fn mode_for(&self, shortcut: &Shortcut) -> Option<String> {
-        let key = shortcut.to_string();
-        self.modes.lock().get(&key).cloned()
+        self.modes.lock().get(&shortcut.id()).cloned()
     }
 
-    fn set_binding(&self, accelerator: &str, mode: &str) {
+    fn set_binding(&self, shortcut: &Shortcut, mode: &str) {
         self.modes
             .lock()
-            .insert(accelerator.to_string(), mode.to_string());
+            .insert(shortcut.id(), mode.to_string());
     }
 }
 
@@ -61,7 +62,7 @@ pub fn register_hotkeys(app: AppHandle) -> Result<(), String> {
             failed = true;
             continue;
         }
-        registry.set_binding(&parsed, mode);
+        registry.set_binding(&shortcut, mode);
     }
 
     if failed {
@@ -102,17 +103,17 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
     state.hotkey_pending.store(true, Ordering::SeqCst);
 
     if starting {
+        // Capture FG before the widget/recording UI can race the target app.
         let host = state.win_host.clone();
-        let app_for_fg = app.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            tauri::async_runtime::block_on(async {
-                if let Some(window) = capture_foreground(&host).await {
-                    let state = app_for_fg.state::<AppState>();
-                    *state.pending_foreground.lock() = Some(window.clone());
-                    *state.last_foreground.lock() = Some(window);
-                }
-            });
+            let window = tauri::async_runtime::block_on(capture_foreground(&host));
+            let _ = tx.send(window);
         });
+        if let Ok(Some(window)) = rx.recv_timeout(std::time::Duration::from_millis(2_000)) {
+            *state.pending_foreground.lock() = Some(window.clone());
+            *state.last_foreground.lock() = Some(window);
+        }
         let _ = set_escape_cancel(&app, true);
     }
 
@@ -142,4 +143,21 @@ pub fn on_global_shortcut_event(app: &AppHandle, shortcut: &Shortcut, event: Sho
         return;
     }
     on_shortcut(app, shortcut);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::tauri_accelerator;
+
+    #[test]
+    fn mode_lookup_survives_electron_style_accelerator() {
+        let registry = HotkeyRegistry::new();
+        let accel = tauri_accelerator("Control+Space");
+        let shortcut: Shortcut = accel.parse().expect("parse Ctrl+Space");
+        // Trap: input form ≠ Display form; id-based registry must still hit.
+        assert_ne!(accel, shortcut.to_string());
+        registry.set_binding(&shortcut, "dictate");
+        assert_eq!(registry.mode_for(&shortcut).as_deref(), Some("dictate"));
+    }
 }
