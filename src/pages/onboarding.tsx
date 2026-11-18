@@ -50,13 +50,13 @@ const CHAT_MODEL_BY_PROVIDER: Record<ProviderPreset["key"], string> = {
 
 const TOTAL_STEPS = 5;
 const BTN_PRIMARY =
-  "btn rounded-lg border-0 bg-blue px-7 py-3.5 font-display text-[13px] font-bold tracking-normal text-paper transition hover:shadow-[0_6px_20px_rgba(0,85,255,0.35)] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none";
+  "btn rounded-lg border-0 bg-orange px-7 py-3.5 font-display text-[13px] font-bold tracking-normal text-paper transition hover:shadow-[0_6px_20px_rgba(247,76,0,0.35)] active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none";
 const BTN_GHOST =
   "btn btn-ghost h-auto min-h-0 px-1 py-3.5 font-display text-[13px] font-normal tracking-normal text-paper/55 hover:bg-transparent hover:text-paper";
 const FIELD_LABEL =
   "block font-display text-[11px] tracking-normal text-paper/55";
 const FIELD_INPUT =
-  "input h-auto min-h-0 w-full rounded-lg border border-paper/10 bg-ink-raised px-3.5 py-3 font-display text-sm text-paper outline-none transition focus:border-blue focus:shadow-[0_0_0_3px_rgba(0,85,255,0.16)] placeholder:text-paper/55";
+  "input h-auto min-h-0 w-full rounded-lg border border-paper/10 bg-ink-raised px-3.5 py-3 font-display text-sm text-paper outline-none transition focus:border-orange focus:shadow-[0_0_0_3px_rgba(247,76,0,0.16)] placeholder:text-paper/55";
 
 interface OnboardingState {
   step: number;
@@ -79,7 +79,7 @@ function Waveform() {
       {Array.from({ length: 22 }, (_, index) => (
         <span
           key={index}
-          className="ob-waveform-bar w-1 rounded-full bg-blue"
+          className="ob-waveform-bar w-1 rounded-full bg-orange"
           style={{
             height: `${14 + Math.round(Math.sin(index * 0.7) * 10 + 24)}px`,
             animationDelay: `calc(${index} * var(--ob-wave-stagger))`,
@@ -206,7 +206,7 @@ export function OnboardingPage() {
           analyser.getByteFrequencyData(data);
           context.clearRect(0, 0, canvas.width, canvas.height);
           context.fillStyle = getComputedStyle(document.documentElement)
-            .getPropertyValue("--color-blue")
+            .getPropertyValue("--color-orange")
             .trim();
           const barCount = 40;
           const barWidth = 4;
@@ -323,7 +323,7 @@ export function OnboardingPage() {
           {Array.from({ length: TOTAL_STEPS }, (_, index) => (
             <div
               key={index}
-              className={`h-[3px] w-[22px] rounded-sm transition-colors duration-300 ${index < state.step ? "bg-blue" : index === state.step ? "bg-paper" : "bg-paper/10"}`}
+              className={`h-[3px] w-[22px] rounded-sm transition-colors duration-300 ${index < state.step ? "bg-orange" : index === state.step ? "bg-paper" : "bg-paper/10"}`}
             />
           ))}
         </div>
@@ -402,7 +402,7 @@ export function OnboardingPage() {
 
 function StepLabel({ step }: { step: number }) {
   return (
-    <div className="mb-4 text-[11px] tracking-[0.14em] text-blue">
+    <div className="mb-4 text-[11px] tracking-[0.14em] text-orange">
       ขั้นตอนที่ {step} จาก {TOTAL_STEPS}
     </div>
   );
@@ -461,7 +461,7 @@ function ProviderStep({
             type="button"
             key={item.key}
             aria-pressed={state.provider === item.key}
-            className={`ob-provider-card cursor-pointer rounded-[10px] border bg-ink-raised p-4 text-left transition hover:border-paper/50 ${state.provider === item.key ? "border-blue shadow-[0_0_0_1px_var(--color-blue)]" : "border-paper/10"}`}
+            className={`ob-provider-card cursor-pointer rounded-[10px] border bg-ink-raised p-4 text-left transition hover:border-paper/50 ${state.provider === item.key ? "border-orange shadow-[0_0_0_1px_var(--color-orange)]" : "border-paper/10"}`}
             onClick={() => onProviderChange(item.key)}
           >
             <span className="mb-1 block text-sm font-semibold">
@@ -554,7 +554,8 @@ function MicrophoneStep({
       </select>
       <div className="mb-5 mt-4 flex items-center gap-2 text-xs text-paper/55">
         <span
-          className={`h-2 w-2 rounded-full ${error ? "bg-error" : status.startsWith("กำลัง") ? "bg-blue shadow-[0_0_0_4px_rgba(0,85,255,0.16)]" : "bg-paper/35"}`}
+          className={`h-2 w-2 rounded-full ${error ? "bg-[#b91c1c]" : status.startsWith("กำลัง") ? "bg-orange shadow-[0_0_0_4px_rgba(247,76,0,0.16)]" : "bg-paper/35"}`}
+          aria-hidden="true"
         />
         {error || status}
       </div>

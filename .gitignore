@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Logo recolor backups (scripts/recolor_logo.py)
+*.blue.bak

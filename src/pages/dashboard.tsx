@@ -88,7 +88,10 @@ export function DashboardPage() {
       >
         <div className="mb-8 px-1 pt-1">
           <span className="brand-logo max-w-full" role="img" aria-label="OpenPood" />
-          <p className="mt-1 px-1 text-xs text-secondary">พูดให้เป็นข้อความ</p>
+          <p className="mt-1 flex items-center gap-2 px-1 text-xs text-secondary">
+            <span className="status status-primary" aria-hidden="true" />
+            พูดให้เป็นข้อความ
+          </p>
         </div>
         <nav className="flex flex-col gap-1" aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
@@ -105,15 +108,20 @@ export function DashboardPage() {
         </nav>
         <div className="mt-auto flex flex-col gap-1 border-t border-base-300 pt-4">
           <UsageNavItem key={navigation.refreshKey} />
-          <DashboardNavItem
-            label="ธีมมืด"
-            icon={theme === "light" ? icons.moon : icons.sun}
-            active={false}
-            pressed={theme === "dark"}
-            onSelect={() => {
-              setTheme((current) => (current === "light" ? "dark" : "light"));
-            }}
-          />
+          <div
+            className="tooltip tooltip-right tooltip-primary w-full before:text-xs"
+            data-tip={theme === "light" ? "สลับเป็นธีมมืด" : "สลับเป็นธีมสว่าง"}
+          >
+            <DashboardNavItem
+              label="ธีมมืด"
+              icon={theme === "light" ? icons.moon : icons.sun}
+              active={false}
+              pressed={theme === "dark"}
+              onSelect={() => {
+                setTheme((current) => (current === "light" ? "dark" : "light"));
+              }}
+            />
+          </div>
           <DashboardNavItem
             label="การตั้งค่า"
             icon={icons.settings}

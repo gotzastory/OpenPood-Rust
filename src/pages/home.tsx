@@ -105,21 +105,21 @@ export function HomePage() {
           <h2 id="modes-title" className="mb-3 text-sm font-semibold">เริ่มด้วยปุ่มลัดของคุณ</h2>
           <div className="grid gap-4 lg:grid-cols-2">
             {MODES.map((mode) => (
-              <div key={mode.settingsKey} className={`card rounded-xl border ${mode.settingsKey === "hotkey" ? "border-primary bg-primary bg-linear-to-br from-primary from-35% to-neutral text-primary-content" : "border-base-300 bg-base-100 text-base-content"}`}>
+              <div key={mode.settingsKey} className={`card rounded-xl border ${mode.settingsKey === "hotkey" ? "border-primary bg-primary bg-linear-to-br from-primary from-35% to-[#9a2f00] text-white" : "border-base-300 bg-base-100 text-base-content"}`}>
                 <div className="card-body gap-0 p-6">
                 <div className="mb-5 flex items-center justify-between">
-                <div className={`flex h-11 w-11 items-center justify-center rounded-lg [&_svg]:h-6 [&_svg]:w-6 ${mode.settingsKey === "hotkey" ? "bg-primary-content/15" : "bg-base-200 text-primary"}`}>
+                <div className={`flex h-11 w-11 items-center justify-center rounded-lg [&_svg]:h-6 [&_svg]:w-6 ${mode.settingsKey === "hotkey" ? "bg-white/15" : "bg-base-200 text-primary"}`}>
                   <Icon svg={mode.icon} />
                 </div>
                 <button type="button" onClick={() => setEditingMode(mode)}
-                  className={`btn btn-ghost btn-sm ${mode.settingsKey === "hotkey" ? "text-primary-content hover:bg-primary-content/15" : "text-secondary"}`}
+                  className={`btn btn-ghost btn-sm ${mode.settingsKey === "hotkey" ? "text-white hover:bg-white/15" : "text-secondary"}`}
                   aria-label={`ตั้งค่าคีย์ลัด ${mode.name}`}>
                   <Icon svg={icons.settings} /><span>เปลี่ยนปุ่มลัด</span>
                 </button>
                 </div>
                 <h3 className="text-2xl font-semibold">{mode.name}</h3>
-                <p className={`mt-2 min-h-10 text-sm leading-relaxed ${mode.settingsKey === "hotkey" ? "text-primary-content" : "text-secondary"}`}>{mode.desc}</p>
-                <div className={`mt-6 flex flex-wrap gap-2 ${mode.settingsKey === "hotkey" ? "[&_kbd]:border-primary-content/30 [&_kbd]:bg-primary-content/15 [&_kbd]:text-primary-content [&_kbd]:shadow-none" : ""}`}>
+                <p className={`mt-2 min-h-10 text-sm leading-relaxed ${mode.settingsKey === "hotkey" ? "text-white/90" : "text-secondary"}`}>{mode.desc}</p>
+                <div className={`mt-6 flex flex-wrap gap-2 ${mode.settingsKey === "hotkey" ? "[&_.kbd]:border-white/30 [&_.kbd]:bg-white/15 [&_.kbd]:text-white [&_.kbd]:shadow-none" : ""}`}>
                   <HotkeyBadges hotkey={settings[mode.settingsKey]} />
                 </div>
                 </div>
@@ -131,12 +131,30 @@ export function HomePage() {
         <aside className="border-y border-base-300 py-5" aria-labelledby="stats-title">
           <div className="space-y-4">
             <h2 id="stats-title" className="text-sm font-semibold">การใช้งานของคุณ</h2>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4">
-              <div><dt className="text-xs text-base-content/65">เวลาที่ใช้พูด</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{stats.totalMinutes}<span className="ml-1 text-xs font-normal text-base-content/65">min</span></dd></div>
-              <div><dt className="text-xs text-base-content/65">จำนวนคำ</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{stats.totalWords}</dd></div>
-              <div><dt className="text-xs text-base-content/65">ความเร็ว</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{stats.wpm}<span className="ml-1 text-xs font-normal text-base-content/65">WPM</span></dd></div>
-              <div><dt className="text-xs text-base-content/65">ครั้งที่ใช้งาน</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{stats.sessions}</dd></div>
-            </dl>
+            <div className="stats stats-vertical w-full bg-transparent shadow-none lg:stats-horizontal">
+              <div className="stat px-0 py-2">
+                <div className="stat-title text-xs">เวลาที่ใช้พูด</div>
+                <div className="stat-value text-xl tabular-nums">
+                  {stats.totalMinutes}
+                  <span className="ml-1 text-xs font-normal text-base-content/65">min</span>
+                </div>
+              </div>
+              <div className="stat px-0 py-2">
+                <div className="stat-title text-xs">จำนวนคำ</div>
+                <div className="stat-value text-xl tabular-nums">{stats.totalWords}</div>
+              </div>
+              <div className="stat px-0 py-2">
+                <div className="stat-title text-xs">ความเร็ว</div>
+                <div className="stat-value text-xl tabular-nums">
+                  {stats.wpm}
+                  <span className="ml-1 text-xs font-normal text-base-content/65">WPM</span>
+                </div>
+              </div>
+              <div className="stat px-0 py-2">
+                <div className="stat-title text-xs">ครั้งที่ใช้งาน</div>
+                <div className="stat-value text-xl tabular-nums">{stats.sessions}</div>
+              </div>
+            </div>
             <div className="flex items-start gap-2 border-t border-base-200 pt-3 text-xs leading-relaxed text-base-content/65 [&_svg]:mt-0.5 [&_svg]:h-3.5 [&_svg]:w-3.5" aria-label="ข้อมูลความเป็นส่วนตัว">
               <Icon svg={icons.lock} />
               <span>เสียงส่งไปยังผู้ให้บริการที่คุณเลือก และข้อความอาจส่งเพื่อปรับหรือแปลตามการตั้งค่า ประวัติถูกเข้ารหัสเก็บในเครื่อง</span>

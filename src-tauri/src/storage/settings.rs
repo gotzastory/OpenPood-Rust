@@ -218,10 +218,14 @@ impl SettingsStore {
         let mut stored = self.stored.write();
 
         if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
+            let api_key: String = api_key
+                .chars()
+                .filter(|c| !c.is_whitespace() && !c.is_control())
+                .collect();
             if api_key.len() > 4096 {
                 return Err("API key ยาวเกินขีดจำกัด".into());
             }
-            stored.api_key_encrypted = encrypt_api_key(api_key)?;
+            stored.api_key_encrypted = encrypt_api_key(&api_key)?;
             stored.api_key = None;
         }
 

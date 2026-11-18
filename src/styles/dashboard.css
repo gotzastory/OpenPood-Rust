@@ -2,7 +2,8 @@
 @plugin "daisyui" {
   /* Built-in light/dark ship pink --color-secondary; only our theme plugins below. */
   themes: false;
-  include: rootcolor, properties, button, input, select, toggle, badge, list, alert, card, modal, menu, join;
+  /* Desktop-leaning extras: kbd (hotkeys), tooltip, status, stat, fieldset/label. */
+  include: rootcolor, properties, button, input, select, toggle, badge, list, alert, card, modal, menu, join, kbd, tooltip, status, stat, fieldset, label;
   logs: false;
 }
 @plugin "daisyui/theme" {
@@ -10,18 +11,18 @@
   default: true;
   color-scheme: light;
   --color-base-100: #ffffff;
-  --color-base-200: #eef4ff;
-  --color-base-300: #e2e8f0;
-  --color-base-content: #0b1218;
-  --color-primary: #0055ff;
+  --color-base-200: #fff1e8;
+  --color-base-300: #e8ddd4;
+  --color-base-content: #1a120e;
+  --color-primary: #f74c00;
   --color-primary-content: #ffffff;
-  --color-secondary: #64748b;
+  --color-secondary: #6b5e54;
   --color-secondary-content: #ffffff;
-  --color-accent: #eef4ff;
-  --color-accent-content: #0055ff;
-  --color-neutral: #0b1218;
+  --color-accent: #fff1e8;
+  --color-accent-content: #c13a00;
+  --color-neutral: #1a120e;
   --color-neutral-content: #ffffff;
-  --color-info: #0055ff;
+  --color-info: #c13a00;
   --color-info-content: #ffffff;
   --color-success: #15803d;
   --color-success-content: #ffffff;
@@ -42,20 +43,20 @@
   name: "dark";
   prefersdark: true;
   color-scheme: dark;
-  --color-base-100: #111a24;
-  --color-base-200: #0b1218;
-  --color-base-300: #223041;
-  --color-base-content: #e6edf6;
-  --color-primary: #2563eb;
-  --color-primary-content: #ffffff;
-  --color-secondary: #94a3b8;
-  --color-secondary-content: #0b1218;
-  --color-accent: #16243a;
-  --color-accent-content: #7fb0ff;
-  --color-neutral: #1c2a3a;
-  --color-neutral-content: #e6edf6;
-  --color-info: #2563eb;
-  --color-info-content: #ffffff;
+  --color-base-100: #1a1410;
+  --color-base-200: #120e0b;
+  --color-base-300: #2e241c;
+  --color-base-content: #f5ede6;
+  --color-primary: #ff6a2a;
+  --color-primary-content: #1a120e;
+  --color-secondary: #a8988c;
+  --color-secondary-content: #120e0b;
+  --color-accent: #2a1c14;
+  --color-accent-content: #ff9a6a;
+  --color-neutral: #2a1c14;
+  --color-neutral-content: #f5ede6;
+  --color-info: #ff6a2a;
+  --color-info-content: #1a120e;
   --color-success: #4ade80;
   --color-success-content: #0b1218;
   --color-warning: #facc15;

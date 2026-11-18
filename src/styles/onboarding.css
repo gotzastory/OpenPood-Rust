@@ -2,10 +2,10 @@
 
 @theme {
   --font-display: 'Segoe UI', system-ui, sans-serif;
-  --color-ink: #0b1218;
-  --color-ink-raised: #0b1218;
+  --color-ink: #1a120e;
+  --color-ink-raised: #1a120e;
   --color-paper: #ffffff;
-  --color-blue: #0055ff;
+  --color-orange: #f74c00;
 }
 
 .ob-root {
@@ -22,13 +22,13 @@
   color: color-mix(in srgb, var(--color-paper) 72%, var(--color-ink));
 }
 .ob-root canvas { max-width: 100%; }
-.ob-root .text-blue { color: var(--color-paper); }
+.ob-root .text-orange { color: var(--color-paper); }
 .ob-root button { min-height: 44px; }
 .ob-root select { color-scheme: dark; }
 .ob-root select option { background: var(--color-ink); color: var(--color-paper); }
 .ob-root .ob-provider-card[aria-pressed="true"] {
-  border-color: var(--color-blue);
-  background: color-mix(in srgb, var(--color-blue) 15%, var(--color-ink));
+  border-color: var(--color-orange);
+  background: color-mix(in srgb, var(--color-orange) 15%, var(--color-ink));
 }
 
 .ob-panel {
