@@ -1,92 +1,151 @@
-# OpenPood Design System
+# OpenPood Design
 
-OpenPood is a focused Windows utility, not a generic SaaS dashboard. Its three surfaces have distinct jobs and intentionally different visual treatments.
+Visual system for the Tauri dashboard, onboarding, and floating widget. Agents apply this when changing UI color, typography, or surface treatment. Product scope stays in `AGENTS.md`.
 
-## Shared principles
+**Direction:** layout = the original OpenPood (Electron) app, colors = ferrous orange.
 
-### Approved rebrand scope
+- **Layout and components:** copied from OpenPood `main` (9ed1ba5). Do not change page structure, spacing or components here; layout changes go through the Electron app's design first.
+- **Colors:** ferrous orange, the Rust-lang brand orange as primary, with warm paper/ink neutrals and no blue brand mark. Got chose this on 18 Nov and reconfirmed it on 5 Dec.
 
-- Redesign Dashboard, Onboarding, and Recording widget as OpenPood.
-- Dashboard: white sidebar with the supplied logo; Light Blue workspace; Dictate/Translate and hotkeys lead Home, usage is secondary; History/Dictionary/Apps remain readable lists; Settings has clear groups behind one Save, so instant-save lists get their own page.
-- Onboarding: Ink background, rounded sans-serif headings, Blue actions, five steps including a dictation test after hotkey setup, no sidebar. Remove the former serif, coral, and grain treatment.
-- Widget: translucent Ink pill with neutral waveform; no interactive controls.
-- Logo: preserve the supplied mark and proportions. Ink wordmark on light surfaces, White wordmark on dark surfaces; Blue symbol for tray and application icon.
-- Rename display/package/application identity to OpenPood. Preserve the existing NSIS upgrade identity and migrate local settings, encrypted API key, history, and dictionary before stores initialize. Never delete the legacy source or overwrite existing OpenPood data.
+## Surfaces
 
-- Prioritize speed, legibility, and confidence over decoration.
-- Keep actions explicit and status text useful; errors say what happened and what to do next.
-- Preserve visible keyboard focus, sufficient contrast, and reduced-motion behavior.
-- Do not use emoji. Use monochrome SVG UI icons from `src/lib/icons.ts`; keep official brand artwork in `public/icons/`.
-- Avoid adding new colors, typefaces, motion, or component patterns without a product reason.
+| Surface | Job | Notes |
+|---------|-----|--------|
+| `main` dashboard | Settings, History, Dictionary, Home (Apps hidden until Phase 2) | DaisyUI themes `light` / `dark` in `src/styles/theme.css` |
+| Onboarding | First-run setup | Same theme tokens as the dashboard (`theme.css`); accent = brand orange |
+| Widget overlay | Always-on-top dictate HUD | Transparent chrome; orange only for active/recording state |
+
+One composition per viewport. Cards only when they wrap a control the user acts on.
 
 ## Brand tokens
 
-- Blue `#0055FF`: logo mark, primary brand accent, selected states, and primary button backgrounds.
-- Ink `#0B1218`: main text, high-emphasis labels, and dark UI surfaces.
-- White `#FFFFFF`: wordmark on dark surfaces, foreground on Blue/Ink buttons, and clean content surfaces. Use Ink for the wordmark on light surfaces.
-- Light Blue `#EEF4FF`: app background, soft panels, and low-emphasis brand surfaces.
-- Highlight Slate `#64748B`: secondary text, helper text, muted labels, and inactive metadata.
-- Border `#E2E8F0`: dividers, input borders, table lines, and quiet card outlines.
-- Retain distinct success, warning, and error colors for semantic feedback; do not use them as decorative brand accents.
+Map these into `@theme` (`src/styles/style.css`) and DaisyUI theme plugins (`src/styles/theme.css`, shared by dashboard and onboarding). Names keep the existing `brand-*` / Daisy slots; only values change.
+
+### Core
+
+| Token | Hex | Use |
+|-------|-----|-----|
+| `--color-brand-orange` / `--color-primary` | `#F74C00` | CTA, focus ring, active nav, recording pulse |
+| `--color-brand-ember` | `#C13A00` | Pressed / hover-darker primary |
+| `--color-brand-peach` | `#FFF1E8` | Light tinted wash (replaces `#eef4ff`) |
+| `--color-brand-ink` / `--color-base-content` (light) | `#1A120E` | Body text — warm near-black |
+| `--color-brand-paper` / `--color-base-100` (light) | `#FFFFFF` | Page ground |
+| `--color-brand-slate` / `--color-secondary` | `#6B5E54` | Muted labels (warm gray, not cool slate) |
+| `--color-brand-border` / `--color-base-300` | `#E8DDD4` | Dividers, input borders |
+
+### Light DaisyUI
+
+| Daisy slot | Hex |
+|------------|-----|
+| `base-100` | `#FFFFFF` |
+| `base-200` | `#FFF1E8` |
+| `base-300` | `#E8DDD4` |
+| `base-content` | `#1A120E` |
+| `primary` | `#F74C00` |
+| `primary-content` | `#1A120E` (ink: white on `#F74C00` is 3.5:1 and fails WCAG AA; ink is 5.3:1) |
+| `secondary` | `#6B5E54` |
+| `secondary-content` | `#FFFFFF` |
+| `accent` | `#FFF1E8` |
+| `accent-content` | `#C13A00` |
+| `neutral` | `#1A120E` |
+| `neutral-content` | `#FFFFFF` |
+| `info` | `#C13A00` (`info-content` white, 5.4:1) |
+| `success` | `#15803D` |
+| `warning` | `#A16207` |
+| `error` | `#B91C1C` |
+
+### Dark DaisyUI
+
+| Daisy slot | Hex |
+|------------|-----|
+| `base-100` | `#1A1410` |
+| `base-200` | `#120E0B` |
+| `base-300` | `#2E241C` |
+| `base-content` | `#F5EDE6` |
+| `primary` | `#FF6A2A` |
+| `primary-content` | `#1A120E` |
+| `secondary` | `#A8988C` |
+| `secondary-content` | `#120E0B` |
+| `accent` | `#2A1C14` |
+| `accent-content` | `#FF9A6A` |
+| `neutral` | `#2A1C14` |
+| `neutral-content` | `#F5EDE6` |
+| `info` | `#FF6A2A` |
+| `success` | `#4ADE80` |
+| `warning` | `#FACC15` |
+| `error` | `#F87171` |
+
+Keep Daisy radii / depth / noise as today (`radius-field: 0.5rem`, `radius-box: 0.75rem`, `depth: 0`, `noise: 0`).
+
+### Onboarding aliases
+
+Replace `--color-blue: #0055ff` with `--color-orange: #F74C00` (or alias `--color-blue` → orange only if a rename churns too many class names — prefer rename to `orange` when touching those files). Selected provider card border/fill uses orange at ~15% mix on ink.
 
 ## Typography
 
-- App UI font: use the existing system sans-serif stack unless a product redesign explicitly changes it.
-- Brand/wordmark direction: rounded geometric sans-serif, bold weight, soft terminals.
-- Wordmark starting point: Nunito Sans ExtraBold `800`; adjust tracking and spacing to match the logo reference.
-- Keep Thai text legible first; do not force the wordmark font onto body copy or dense dashboard controls.
+- UI body / UI chrome: **Kanit** (already loaded) — Thai + Latin in one face.
+- Do not introduce a second display font for the dashboard.
+- Weights in use: 400–700 for copy; 800–900 only for rare hero marks (onboarding title).
+- Type scale: stick to Tailwind/Daisy defaults; no custom fluid type scale unless a screen already defines one.
 
-## Dashboard
+## Motion
 
-The dashboard is a quiet Windows utility surface for history, dictionary, settings, and usage.
+- Prefer 200–280ms ease-out for panel enter (match `ob-in`).
+- Recording / hotkey-active: single orange pulse on the widget — opacity or scale, not glow stacks.
+- Honor `prefers-reduced-motion` (already in `style.css`).
 
-- Font: system sans-serif stack for utility UI; reserve Nunito Sans ExtraBold `800` for brand/wordmark work only.
-- Light palette: use Light Blue `#EEF4FF` for the app background, White `#FFFFFF` for content surfaces, Ink `#0B1218` for primary text, Highlight Slate `#64748B` for secondary text, Border `#E2E8F0` for lines, and Blue `#0055FF` for primary action/brand states.
-- Dark palette (`data-theme="dark"`): Ink `#0B1218` for the app background (`base-200`), `#111A24` for content surfaces (`base-100`), `#223041` for lines (`base-300`), `#E6EDF6` for primary text, Slate `#94A3B8` for secondary text, `#1C2A3A` for neutral surfaces, and `#2563EB` for primary/info actions. Status colors: success `#4ADE80`, warning `#FACC15`, error `#F87171`. The sidebar logo uses the White wordmark with the Blue symbol.
-- Theme toggle: the sidebar button (label `ธีมมืด`, sun/moon icon, `aria-pressed`) switches between light and dark. With no saved choice, the OS `prefers-color-scheme` decides; a manual choice is saved in localStorage key `openpood-theme` and applied as `data-theme` on `<html>` on later launches.
-- Onboarding follows the system theme through daisyUI `--prefersdark` and does not read the dashboard's saved toggle. The recording widget stays a dark translucent pill and does not follow either theme.
-- Structure: Light Blue page background, White content surfaces, subtle Border lines, restrained `shadow-sm` only where hierarchy needs it.
-- Shape: `rounded-lg` controls and `rounded-xl` cards; do not flatten the interface or make every surface equally rounded.
-- Density: compact controls with generous page padding; prefer clear grouping over decorative containers.
-- Reuse `BTN`, `BTN_PRIMARY`, `FIELD_*`, `PAGE_TITLE`, and `EMPTY_STATE` from `src/lib/uiClasses.ts`.
+## Do / don't
 
-## Onboarding
+**Do**
 
-Onboarding is a deliberate editorial welcome flow, separate from the dashboard theme.
+- Primary orange for the single strongest action on a screen.
+- Warm peach wash behind tinted panels instead of cool blue-gray.
+- Dark ink text (`#1A120E`) on solid primary buttons in both themes. White fails contrast on `#F74C00`.
 
-- Display/brand direction: rounded geometric sans-serif; use Nunito Sans ExtraBold `800` as the first wordmark candidate.
-- Utility/body font: system sans-serif stack unless the onboarding redesign explicitly needs a separate display face.
-- Tokens: Ink `#0B1218`, Blue `#0055FF`, White `#FFFFFF`, Light Blue `#EEF4FF`, Highlight Slate `#64748B`, Border `#E2E8F0`.
-- Blue is the single primary accent for progress, selection, and primary action.
-- Preserve the restrained entrance animation and focused five-step pacing.
-- Keep the five-step flow full-bleed and sidebar-free.
-- Keep onboarding full-bleed and sidebar-free. It uses the same brand light and dark themes as the dashboard, including the ink surface when the system theme is dark.
+**Don't**
 
-## Recording widget
+- Purple / indigo gradients, cool neon blue brand marks, or cream+terracotta “AI default” palettes.
+- Orange as full-page background; keep it as accent on paper/ink.
+- Glow, multi-layer shadows, or `rounded-full` pill clusters for decoration.
+- Cards in hero/onboarding splash unless they are selectable controls.
 
-The widget is a transient status indicator, not an interactive control.
+## DaisyUI (desktop)
 
-- Keep it compact, dark, translucent, pill-shaped, and bottom-centered.
-- Use white/neutral waveform and status content with a restrained dark shadow for separation.
-- Idle remains invisible; recording, processing, and skipped states may appear.
-- Do not add buttons, navigation, hover affordances, or anything that suggests clickability.
+Prefer components that map to keyboard-first desktop chrome. Enabled in `dashboard.css` `include`:
 
-## Implementation rules
+| Component | Why here |
+|-----------|----------|
+| `kbd` | Hotkey chips (Home / modal) |
+| `tooltip` | Hover hints on sidebar controls |
+| `status` | Compact ready/recording-adjacent dots |
+| `stat` | Usage metrics on Home |
+| `fieldset` / `label` | Dense settings forms |
 
-- Use Tailwind CSS v4 utilities in existing template strings.
-- Use daisyUI 5 components and semantic colors for dashboard and onboarding controls. Brand `light` (`--default`) and `dark` (`--prefersdark`) themes live in `src/styles/theme.css` and are imported by the dashboard and onboarding stylesheets. The recording widget does not load that file.
-- New dashboard colors must use daisyUI semantic tokens (`bg-base-100`, `border-base-300`, `text-base-content`, `primary`, etc.) rather than hard-coded hex or light-only palette classes, so both themes work.
-- Keep route-specific CSS in `src/styles/dashboard.css` and `src/styles/onboarding.css`; shared reset/runtime styling stays in `src/styles/style.css`.
-- Reuse `src/lib/uiClasses.ts` before duplicating a multi-utility class group.
-- Use React for the dashboard shell and shared components; legacy page mounts, onboarding, and the widget may migrate incrementally.
-- Do not add React UI libraries on top of daisyUI without a product reason.
-- Use CSS for visual states and motion; use JavaScript only when state or behavior requires it.
-- Keep motion brief and purposeful. Respect `prefers-reduced-motion` when adding or changing animation.
+Skip for this app: `dock` / FAB (mobile), `megamenu` (web IA), `aura` / Hover 3D (decoration vs DESIGN do/don't).
 
-## UI verification
+## Apply checklist
 
-- Run `npm.cmd run build` after Tailwind class changes; TypeScript does not validate class syntax.
-- Check dashboard, onboarding, and widget independently because they load different visual entry points.
-- Check the dashboard in both `light` and `dark` themes, including the sidebar toggle and logo, and confirm the saved choice survives a restart.
-- Confirm keyboard focus, disabled states, long Thai/English text, empty states, and error states.
-- Treat build success as code validation, not visual acceptance; inspect the affected window manually.
+When restyling:
+
+1. Update `@theme` brand vars in `src/styles/style.css`.
+2. Update DaisyUI `light` + `dark` plugins in `src/styles/theme.css`.
+3. Update onboarding accent tokens + selected-card mix in `src/styles/onboarding.css`.
+4. Grep `#0055ff`, `#2563eb`, `#eef4ff`, `brand-blue`, `text-blue` and retarget.
+5. Spot-check light + dark: Home, Settings, History, Dictionary, Onboarding, focus rings.
+6. Brand PNGs / ICO use ferrous orange `#F74C00` (`scripts/recolor_logo.py` from `*.blue.bak`; keep logo aspect ~3:1 for `.brand-logo`).
+
+## Out of scope here
+
+Layout IA, IPC, providers, copy strings, auto-updater stubs — see `AGENTS.md` / `architechture/`.
+
+## Contrast check (WCAG 2.x AA, 5 Dec 2026)
+
+| Pair | Light | Dark |
+|---|---|---|
+| Button text on primary | ink on `#F74C00` 5.27:1 | ink on `#FF6A2A` 6.46:1 |
+| Body text on base-100 / base-200 | 18.47 / 16.71 | 15.75 / 16.59 |
+| Muted `secondary` on base-100 / base-200 | 6.26 / 5.66 | 6.54 / 6.89 |
+| 65% muted text on base-100 / base-200 | 6.73 / 6.09 | 6.48 / 6.82 |
+| Text on active nav (17% primary) | 15.25 | 12.64 |
+| accent-content on accent | 4.91 | 7.91 |
+| Primary icons (non-text, 3:1) on base-100 / base-200 | 3.51 / 3.17 | 6.38 / 6.72 |

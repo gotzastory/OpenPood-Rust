@@ -22,15 +22,16 @@ body {
 }
 
 @theme {
-  --color-brand-blue: #0055ff;
-  --color-brand-ink: #0b1218;
+  /* Ferrous orange (Rust). Name kept so the original layout classes still apply. */
+  --color-brand-blue: #f74c00;
+  --color-brand-ink: #1a120e;
   --color-brand-paper: #ffffff;
-  --color-brand-light: #eef4ff;
-  --color-brand-slate: #64748b;
-  --color-brand-border: #e2e8f0;
+  --color-brand-light: #fff1e8;
+  --color-brand-slate: #6b5e54;
+  --color-brand-border: #e8ddd4;
 }
 
-/* Both variants retain the proportions and Blue mark of the supplied artwork. */
+/* Both variants retain the proportions and orange mark of the supplied artwork. */
 .brand-logo {
   display: inline-block;
   position: relative;
