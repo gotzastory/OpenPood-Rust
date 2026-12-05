@@ -1,4 +1,3 @@
-export type { UpdateStatus } from './lib/updateTypes';
 import type { UpdateStatus } from './lib/updateTypes';
 
 export interface AppSettings {

@@ -22,16 +22,15 @@ body {
 }
 
 @theme {
-  --color-brand-orange: #f74c00;
-  --color-brand-ember: #c13a00;
-  --color-brand-ink: #1a120e;
+  --color-brand-blue: #0055ff;
+  --color-brand-ink: #0b1218;
   --color-brand-paper: #ffffff;
-  --color-brand-peach: #fff1e8;
-  --color-brand-slate: #6b5e54;
-  --color-brand-border: #e8ddd4;
+  --color-brand-light: #eef4ff;
+  --color-brand-slate: #64748b;
+  --color-brand-border: #e2e8f0;
 }
 
-/* Brand mark is ferrous orange (#F74C00); wordmark stays dark ink. */
+/* Both variants retain the proportions and Blue mark of the supplied artwork. */
 .brand-logo {
   display: inline-block;
   position: relative;

@@ -6,7 +6,7 @@ use crate::runtime::ALLOWED_ROUTES;
 const MAIN_LABEL: &str = "main";
 const WIDGET_LABEL: &str = "widget";
 /// Gap above the taskbar / work-area bottom edge.
-const WIDGET_BOTTOM_MARGIN_LOGICAL: f64 = 24.0;
+const WIDGET_BOTTOM_MARGIN_LOGICAL: f64 = 16.0;
 
 /// Pin the always-on-top recording pill to the bottom-center of the current monitor work area.
 pub fn place_widget_bottom_center(app: &AppHandle) {
@@ -44,7 +44,7 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
     let url = main_window_url(route);
     let win = WebviewWindowBuilder::new(app, MAIN_LABEL, url)
         .title("OpenPood")
-        .inner_size(1100.0, 720.0)
+        .inner_size(1080.0, 720.0)
         .min_inner_size(760.0, 520.0)
         .build()
         .map_err(|_| "เปิดแอปไม่สำเร็จ".to_string())?;

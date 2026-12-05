@@ -2768,6 +2768,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "dirs 6.0.0",
+ "embed-resource",
  "parking_lot",
  "regex",
  "reqwest 0.12.28",
