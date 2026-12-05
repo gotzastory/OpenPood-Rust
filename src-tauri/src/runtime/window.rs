@@ -48,6 +48,8 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
         .min_inner_size(760.0, 520.0)
         .build()
         .map_err(|_| "เปิดแอปไม่สำเร็จ".to_string())?;
+    // Onboarding mic test and Settings mic list run in this window (Issue #2).
+    crate::runtime::mic_permission::allow_app_microphone(&win);
 
     let handle = app.clone();
     win.on_window_event(move |event| {
