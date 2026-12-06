@@ -8,7 +8,7 @@ mod windows_host;
 
 use app_state::AppState;
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
 pub fn notify_failure(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
@@ -73,11 +73,16 @@ pub fn run() {
                 _ => {}
             })
             .on_tray_icon_event(|tray, event| {
+                // One left click sends Click twice (down + up); open on release only.
                 if let TrayIconEvent::Click {
-                    button: MouseButton::Left,
+                    button,
+                    button_state,
                     ..
                 } = event
                 {
+                    if !runtime::window::is_tray_open_click(button, button_state) {
+                        return;
+                    }
                     let app = tray.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
                         let _ = runtime::window::open_or_focus_main(&app, "/").await;
