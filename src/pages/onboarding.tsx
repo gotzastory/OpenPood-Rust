@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { ELEVENLABS_API_BASE, ELEVENLABS_DEFAULT_MODEL, isElevenLabsProvider } from "../lib/elevenlabs";
 import { resolveInitialTheme } from "../lib/theme";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices, type MicDeviceList } from "../lib/micDevices";
+import { goToDashboardAfterOnboarding } from "../lib/onboardingExit";
 
 interface ProviderPreset {
   key: "openai" | "openrouter" | "gemini" | "elevenlabs";
@@ -230,8 +231,8 @@ export function OnboardingPage() {
     try {
       const saved = await window.typeless.setSettings(settings);
       if (complete) {
-        location.hash = "/";
-        location.reload();
+        // Issue #6: also leave ?surface=onboarding, or main.ts reopens step 1.
+        goToDashboardAfterOnboarding();
       } else {
         setHasSavedApiKey(saved.hasApiKey);
         setState((current) => current
