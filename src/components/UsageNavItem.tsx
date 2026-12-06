@@ -50,7 +50,7 @@ export function UsageNavItem() {
     : [];
 
   return (
-    <div>
+    <li>
       <DashboardNavItem
         label="เครดิต"
         icon={icons.wallet}
@@ -70,25 +70,27 @@ export function UsageNavItem() {
         }
       />
       {open && (
-        <div id={PANEL_ID} className="mx-1 mt-1 mb-2 rounded-lg border border-base-300 bg-base-200 p-3 text-xs">
+        <div className="menu-title block w-full min-w-0 px-1 py-1 font-normal normal-case whitespace-normal">
+        <div id={PANEL_ID} className="w-full min-w-0 rounded-lg border border-base-300 bg-base-200 p-3 text-xs font-normal normal-case whitespace-normal text-base-content">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-base-content/65">{headline?.label ?? "เครดิต OpenRouter"}</p>
-            <button
-              type="button"
-              className={`${BTN} btn-ghost btn-square btn-xs -my-1 text-base-content/65`}
-              onClick={load}
-              disabled={loading}
-              aria-label="รีเฟรช"
-              title="รีเฟรช"
-            >
-              <span
-                aria-hidden="true"
-                className={loading ? "motion-safe:animate-spin" : ""}
-                dangerouslySetInnerHTML={{ __html: icons.refresh }}
-              />
-            </button>
+            <p className="min-w-0 text-base-content/65">{headline?.label ?? "เครดิต OpenRouter"}</p>
+            <div className="tooltip tooltip-left" data-tip="รีเฟรช">
+              <button
+                type="button"
+                className={`${BTN} btn-ghost btn-square btn-xs -my-1 text-base-content/65`}
+                onClick={load}
+                disabled={loading}
+                aria-label="รีเฟรช"
+              >
+                {loading ? (
+                  <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+                ) : (
+                  <span aria-hidden="true" dangerouslySetInnerHTML={{ __html: icons.refresh }} />
+                )}
+              </button>
+            </div>
           </div>
-          {result && !result.ok && <p role="alert" className="mt-1 leading-relaxed text-error">{result.error}</p>}
+          {result && !result.ok && <p role="alert" className="mt-1 break-words leading-relaxed text-error">{result.error}</p>}
           {headline && usage && (
             <>
               <p className="mt-0.5 text-xl font-semibold tabular-nums text-base-content">{formatCredits(headline.value)}</p>
@@ -109,7 +111,8 @@ export function UsageNavItem() {
             </>
           )}
         </div>
+        </div>
       )}
-    </div>
+    </li>
   );
 }

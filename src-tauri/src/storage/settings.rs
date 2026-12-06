@@ -324,3 +324,28 @@ impl From<AppSettings> for RendererSettings {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::default_stored;
+
+    /// Model picker catalog shared with the Electron app (src/lib/transcriptionModels.ts).
+    const MODEL_CATALOG: &str = include_str!("../../../src/lib/transcriptionModels.ts");
+
+    #[test]
+    fn default_stt_model_is_in_the_openrouter_catalog() {
+        let model = default_stored().rest.model;
+        assert!(MODEL_CATALOG.contains(&format!("\"{model}\"")), "{model} missing");
+    }
+
+    #[test]
+    fn catalog_has_models_added_in_openpood_pr_16() {
+        for id in [
+            "microsoft/mai-transcribe-2.5",
+            "microsoft/azure-llm-speech",
+            "fish-audio/transcribe-2-pro:free",
+        ] {
+            assert!(MODEL_CATALOG.contains(&format!("\"{id}\"")), "{id} missing");
+        }
+    }
+}

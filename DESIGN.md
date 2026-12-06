@@ -2,21 +2,24 @@
 
 Visual system for the Tauri dashboard, onboarding, and floating widget. Agents apply this when changing UI color, typography, or surface treatment. Product scope stays in `AGENTS.md`.
 
-**Direction:** ferrous orange — the Rust-lang brand orange as primary, warm paper/ink neutrals, no blue brand mark.
+**Direction:** layout = the original OpenPood (Electron) app, colors = ferrous orange.
+
+- **Layout and components:** copied from OpenPood `main` (9ed1ba5). Do not change page structure, spacing or components here; layout changes go through the Electron app's design first.
+- **Colors:** ferrous orange, the Rust-lang brand orange as primary, with warm paper/ink neutrals and no blue brand mark. Got chose this on 18 Nov and reconfirmed it on 5 Dec.
 
 ## Surfaces
 
 | Surface | Job | Notes |
 |---------|-----|--------|
-| `main` dashboard | Settings, History, Dictionary, Home | DaisyUI themes `light` / `dark` in `src/styles/dashboard.css` |
-| Onboarding | First-run setup | Dark ink canvas in `src/styles/onboarding.css`; accent = brand orange |
+| `main` dashboard | Settings, History, Dictionary, Home (Apps hidden until Phase 2) | DaisyUI themes `light` / `dark` in `src/styles/theme.css` |
+| Onboarding | First-run setup | Same theme tokens as the dashboard (`theme.css`); accent = brand orange |
 | Widget overlay | Always-on-top dictate HUD | Transparent chrome; orange only for active/recording state |
 
 One composition per viewport. Cards only when they wrap a control the user acts on.
 
 ## Brand tokens
 
-Map these into `@theme` (`src/styles/style.css`) and DaisyUI theme plugins (`dashboard.css`). Names keep the existing `brand-*` / Daisy slots; only values change.
+Map these into `@theme` (`src/styles/style.css`) and DaisyUI theme plugins (`src/styles/theme.css`, shared by dashboard and onboarding). Names keep the existing `brand-*` / Daisy slots; only values change.
 
 ### Core
 
@@ -39,14 +42,14 @@ Map these into `@theme` (`src/styles/style.css`) and DaisyUI theme plugins (`das
 | `base-300` | `#E8DDD4` |
 | `base-content` | `#1A120E` |
 | `primary` | `#F74C00` |
-| `primary-content` | `#FFFFFF` |
+| `primary-content` | `#1A120E` (ink: white on `#F74C00` is 3.5:1 and fails WCAG AA; ink is 5.3:1) |
 | `secondary` | `#6B5E54` |
 | `secondary-content` | `#FFFFFF` |
 | `accent` | `#FFF1E8` |
 | `accent-content` | `#C13A00` |
 | `neutral` | `#1A120E` |
 | `neutral-content` | `#FFFFFF` |
-| `info` | `#C13A00` |
+| `info` | `#C13A00` (`info-content` white, 5.4:1) |
 | `success` | `#15803D` |
 | `warning` | `#A16207` |
 | `error` | `#B91C1C` |
@@ -97,7 +100,7 @@ Replace `--color-blue: #0055ff` with `--color-orange: #F74C00` (or alias `--colo
 
 - Primary orange for the single strongest action on a screen.
 - Warm peach wash behind tinted panels instead of cool blue-gray.
-- White (or dark ink) text on solid primary buttons.
+- Dark ink text (`#1A120E`) on solid primary buttons in both themes. White fails contrast on `#F74C00`.
 
 **Don't**
 
@@ -125,7 +128,7 @@ Skip for this app: `dock` / FAB (mobile), `megamenu` (web IA), `aura` / Hover 3D
 When restyling:
 
 1. Update `@theme` brand vars in `src/styles/style.css`.
-2. Update DaisyUI `light` + `dark` plugins in `src/styles/dashboard.css`.
+2. Update DaisyUI `light` + `dark` plugins in `src/styles/theme.css`.
 3. Update onboarding accent tokens + selected-card mix in `src/styles/onboarding.css`.
 4. Grep `#0055ff`, `#2563eb`, `#eef4ff`, `brand-blue`, `text-blue` and retarget.
 5. Spot-check light + dark: Home, Settings, History, Dictionary, Onboarding, focus rings.
@@ -134,3 +137,15 @@ When restyling:
 ## Out of scope here
 
 Layout IA, IPC, providers, copy strings, auto-updater stubs — see `AGENTS.md` / `architechture/`.
+
+## Contrast check (WCAG 2.x AA, 5 Dec 2026)
+
+| Pair | Light | Dark |
+|---|---|---|
+| Button text on primary | ink on `#F74C00` 5.27:1 | ink on `#FF6A2A` 6.46:1 |
+| Body text on base-100 / base-200 | 18.47 / 16.71 | 15.75 / 16.59 |
+| Muted `secondary` on base-100 / base-200 | 6.26 / 5.66 | 6.54 / 6.89 |
+| 65% muted text on base-100 / base-200 | 6.73 / 6.09 | 6.48 / 6.82 |
+| Text on active nav (17% primary) | 15.25 | 12.64 |
+| accent-content on accent | 4.91 | 7.91 |
+| Primary icons (non-text, 3:1) on base-100 / base-200 | 3.51 / 3.17 | 6.38 / 6.72 |

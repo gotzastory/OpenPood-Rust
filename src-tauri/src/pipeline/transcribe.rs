@@ -31,6 +31,20 @@ impl TranscriptionError {
     }
 }
 
+/// Some STT models emit special tokens such as `<|speaker:0|>` (Fish Audio
+/// Transcribe 2 Pro) or Whisper-style `<|en|>` / `<|0.00|>`. They are never
+/// part of what the user said, so drop them (plus the space after each)
+/// before anything else sees the text. Same rule as Electron
+/// `stripSpecialTokens` (OpenPood PR #16 / Issue #17).
+pub fn strip_special_tokens(text: &str) -> String {
+    static TOKEN: OnceLock<Regex> = OnceLock::new();
+    if !text.contains("<|") {
+        return text.to_string();
+    }
+    let token = TOKEN.get_or_init(|| Regex::new(r"<\|[^|<>\r\n]{0,64}\|>[ \t]*").unwrap());
+    token.replace_all(text, "").trim().to_string()
+}
+
 fn looks_wrong_language(text: &str) -> bool {
     static UNEXPECTED: OnceLock<Regex> = OnceLock::new();
     static VIET: OnceLock<Regex> = OnceLock::new();
@@ -163,6 +177,20 @@ pub async fn transcribe_audio(
 }
 
 async fn request_transcription(
+    client: &Client,
+    audio: &[u8],
+    mime_type: &str,
+    settings: &AppSettings,
+    prompt_bias: &str,
+    language: &str,
+    abort: &AtomicBool,
+) -> Result<String, TranscriptionError> {
+    request_provider_transcription(client, audio, mime_type, settings, prompt_bias, language, abort)
+        .await
+        .map(|text| strip_special_tokens(&text))
+}
+
+async fn request_provider_transcription(
     client: &Client,
     audio: &[u8],
     mime_type: &str,
@@ -333,10 +361,40 @@ async fn gemini_transcribe(
 
 #[cfg(test)]
 mod tests {
-    use super::looks_wrong_language;
+    use super::{looks_wrong_language, strip_special_tokens};
 
     #[test]
     fn detects_vietnamese_diacritics() {
         assert!(looks_wrong_language("Chưa chị, hãy nảy"));
+    }
+
+    #[test]
+    fn strips_special_tokens() {
+        let cases = [
+            ("<|speaker:0|> Hello, this is OpenPood.", "Hello, this is OpenPood."),
+            ("<|speaker:0|>Hello", "Hello"),
+            ("<|speaker:0|> Hi there.\n<|speaker:1|> Hello back.", "Hi there.\nHello back."),
+            ("Hello <|speaker:1|> world", "Hello world"),
+            ("<|en|><|transcribe|><|0.00|> text <|2.50|>", "text"),
+            ("<|speaker:0|> สวัสดี ครับ", "สวัสดี ครับ"),
+            ("<|speaker:0|>", ""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(strip_special_tokens(input), expected, "input: {input:?}");
+        }
+    }
+
+    #[test]
+    fn leaves_normal_text_untouched() {
+        for input in [
+            "plain text stays the same",
+            "a < b and c > d",
+            "x <| not closed",
+            "use || or | pipes",
+            "<b>html-like</b> stays",
+            "  raw spacing  kept  ",
+        ] {
+            assert_eq!(strip_special_tokens(input), input, "input: {input:?}");
+        }
     }
 }

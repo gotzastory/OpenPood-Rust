@@ -1,0 +1,76 @@
+/* Ferrous orange (Rust) daisyUI themes on the original OpenPood layout — see DESIGN.md.
+   Brand daisyUI themes shared by the dashboard and onboarding.
+   The recording widget does not load this file. */
+@plugin "daisyui" {
+  /* Built-in light/dark ship pink --color-secondary; only our theme plugins below. */
+  themes: false;
+  include: rootcolor, properties, button, input, select, textarea, toggle, badge, list, alert, card, modal, menu, join, kbd, fieldset, label, navbar, tab, table, tooltip, status, loading, steps, divider, progress, stat, range, toast;
+  logs: false;
+}
+@plugin "daisyui/theme" {
+  name: "light";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #fff1e8;
+  --color-base-300: #e8ddd4;
+  --color-base-content: #1a120e;
+  --color-primary: #f74c00;
+  /* Ink, not white: white on #f74c00 is 3.5:1 (fails WCAG AA); ink is 5.3:1. */
+  --color-primary-content: #1a120e;
+  --color-secondary: #6b5e54;
+  --color-secondary-content: #ffffff;
+  --color-accent: #fff1e8;
+  --color-accent-content: #c13a00;
+  --color-neutral: #1a120e;
+  --color-neutral-content: #ffffff;
+  --color-info: #c13a00;
+  --color-info-content: #ffffff;
+  --color-success: #15803d;
+  --color-success-content: #ffffff;
+  --color-warning: #a16207;
+  --color-warning-content: #ffffff;
+  --color-error: #b91c1c;
+  --color-error-content: #ffffff;
+  --radius-selector: 2rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+@plugin "daisyui/theme" {
+  name: "dark";
+  prefersdark: true;
+  color-scheme: dark;
+  --color-base-100: #1a1410;
+  --color-base-200: #120e0b;
+  --color-base-300: #2e241c;
+  --color-base-content: #f5ede6;
+  --color-primary: #ff6a2a;
+  --color-primary-content: #1a120e;
+  --color-secondary: #a8988c;
+  --color-secondary-content: #120e0b;
+  --color-accent: #2a1c14;
+  --color-accent-content: #ff9a6a;
+  --color-neutral: #2a1c14;
+  --color-neutral-content: #f5ede6;
+  --color-info: #ff6a2a;
+  --color-info-content: #1a120e;
+  --color-success: #4ade80;
+  --color-success-content: #120e0b;
+  --color-warning: #facc15;
+  --color-warning-content: #120e0b;
+  --color-error: #f87171;
+  --color-error-content: #120e0b;
+  --radius-selector: 2rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}

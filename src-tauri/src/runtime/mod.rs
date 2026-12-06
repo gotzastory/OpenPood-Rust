@@ -1,6 +1,7 @@
 // Shared limits and timing policy — mirrors src/lib/runtimeConfig.ts.
 pub mod autostart;
 pub mod hotkeys;
+pub mod mic_permission;
 pub mod window;
 
 pub const STT_TIMEOUT_MS: u64 = 120_000;

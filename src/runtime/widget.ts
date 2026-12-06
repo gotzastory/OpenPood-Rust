@@ -92,6 +92,7 @@ export function mountWidget(root: HTMLElement) {
     ctx.clearRect(0, 0, w, h);
     const barWidth = 3;
     const gap = 3.5;
+    // Orange only while recording (the waveform is drawn only in that state).
     ctx.fillStyle = "#f74c00";
     for (let i = 0; i < BAR_COUNT; i++) {
       const v = data[Math.floor((i / BAR_COUNT) * data.length)] / 255;

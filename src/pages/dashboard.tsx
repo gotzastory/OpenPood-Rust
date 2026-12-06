@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useState } from "react";
 import { DashboardNavItem } from "../components/DashboardNavItem";
 import { UsageNavItem } from "../components/UsageNavItem";
 import { icons } from "../lib/icons";
+import { resolveInitialTheme, THEME_STORAGE_KEY, type Theme } from "../lib/theme";
 import { DictionaryPage } from "./dictionary";
 import { HistoryPage } from "./history";
 import { HomePage } from "./home";
 import { SettingsPage } from "./settings";
 
+// "/apps" (per-app profiles) comes in Phase 2 of the Tauri port.
 type Route = "/" | "/history" | "/dictionary" | "/settings";
 
 const NAV_ITEMS: { route: Route; label: string; icon: string }[] = [
@@ -15,21 +17,7 @@ const NAV_ITEMS: { route: Route; label: string; icon: string }[] = [
   { route: "/dictionary", label: "คำศัพท์", icon: icons.book },
 ];
 
-type Theme = "light" | "dark";
-
-const THEME_STORAGE_KEY = "openpood-theme";
-
-export function resolveInitialTheme(): Theme {
-  try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored === "light" || stored === "dark") return stored;
-  } catch {
-    // Storage can be unavailable; fall back to the OS preference.
-  }
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
+export { resolveInitialTheme };
 
 export function routeFromHash(hash: string): Route {
   const route = hash.replace(/^#/, "") || "/";
@@ -83,35 +71,30 @@ export function DashboardPage() {
   return (
     <div className="dashboard-shell flex h-screen bg-base-200 text-base-content">
       <aside
-        className="flex w-48 shrink-0 flex-col border-r border-base-300 bg-base-100 p-4 lg:w-56"
+        className="flex w-52 shrink-0 flex-col border-r border-base-300 bg-base-100"
         aria-label="เมนูหลัก"
       >
-        <div className="mb-8 px-1 pt-1">
+        <div className="px-4 pt-5 pb-4">
           <span className="brand-logo max-w-full" role="img" aria-label="OpenPood" />
-          <p className="mt-1 flex items-center gap-2 px-1 text-xs text-secondary">
-            <span className="status status-primary" aria-hidden="true" />
-            พูดให้เป็นข้อความ
-          </p>
+          <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
         </div>
-        <nav className="flex flex-col gap-1" aria-label="หน้าหลัก">
+        <ul className="menu menu-vertical w-full flex-1 px-2" aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
-            <DashboardNavItem
-              key={item.route}
-              label={item.label}
-              icon={item.icon}
-              active={item.route === navigation.route}
-              onSelect={() => {
-                location.hash = item.route;
-              }}
-            />
+            <li key={item.route}>
+              <DashboardNavItem
+                label={item.label}
+                icon={item.icon}
+                active={item.route === navigation.route}
+                onSelect={() => {
+                  location.hash = item.route;
+                }}
+              />
+            </li>
           ))}
-        </nav>
-        <div className="mt-auto flex flex-col gap-1 border-t border-base-300 pt-4">
+        </ul>
+        <ul className="menu menu-vertical mt-auto w-full border-t border-base-300 px-2 py-2" aria-label="เครื่องมือ">
           <UsageNavItem key={navigation.refreshKey} />
-          <div
-            className="tooltip tooltip-right tooltip-primary w-full before:text-xs"
-            data-tip={theme === "light" ? "สลับเป็นธีมมืด" : "สลับเป็นธีมสว่าง"}
-          >
+          <li>
             <DashboardNavItem
               label="ธีมมืด"
               icon={theme === "light" ? icons.moon : icons.sun}
@@ -121,19 +104,24 @@ export function DashboardPage() {
                 setTheme((current) => (current === "light" ? "dark" : "light"));
               }}
             />
-          </div>
-          <DashboardNavItem
-            label="การตั้งค่า"
-            icon={icons.settings}
-            active={navigation.route === "/settings"}
-            onSelect={() => {
-              location.hash = "/settings";
-            }}
-          />
-        </div>
+          </li>
+          <li>
+            <DashboardNavItem
+              label="การตั้งค่า"
+              icon={icons.settings}
+              active={navigation.route === "/settings"}
+              onSelect={() => {
+                location.hash = "/settings";
+              }}
+            />
+          </li>
+          {/* PR #6 appends DashboardNavItem label="ออกจากโปรแกรม" here.
+              The slot stays in the footer menu and takes no height until that item exists. */}
+          <li id="sidebar-quit-slot" data-slot="quit" hidden />
+        </ul>
       </aside>
       <main
-        className="dashboard-scrollbar min-w-0 flex-1 overflow-y-auto px-6 py-8 outline-none lg:px-10 lg:py-10"
+        className="dashboard-scrollbar min-w-0 flex-1 overflow-y-auto px-4 py-5 outline-none lg:px-8 lg:py-8"
         id="content"
         tabIndex={-1}
       >

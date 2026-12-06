@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
@@ -13,11 +14,15 @@ import type {
 } from "../types";
 import type { UpdateStatus } from "./updateTypes";
 
-const IDLE_UPDATE: UpdateStatus = {
-  phase: "disabled",
-  currentVersion: "0.1.0",
-  busy: false,
-};
+// Auto-updater is Phase 2 of the Tauri port: report "disabled" with the real
+// app version so the Settings update panel renders like the Electron one.
+let idleUpdate: Promise<UpdateStatus> | undefined;
+function idleUpdateStatus(): Promise<UpdateStatus> {
+  idleUpdate ??= getVersion()
+    .catch(() => "0.0.0")
+    .then((currentVersion): UpdateStatus => ({ phase: "disabled", currentVersion, busy: false }));
+  return idleUpdate;
+}
 
 function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
   let unlisten: UnlistenFn | undefined;
@@ -34,10 +39,10 @@ export const typeless = {
   reportRecordingError: (): void => {
     void invoke("report_recording_error");
   },
-  getUpdateStatus: async (): Promise<UpdateStatus> => IDLE_UPDATE,
-  checkForUpdates: async (): Promise<UpdateStatus> => IDLE_UPDATE,
-  downloadUpdate: async (): Promise<UpdateStatus> => IDLE_UPDATE,
-  installUpdate: async (): Promise<UpdateStatus> => IDLE_UPDATE,
+  getUpdateStatus: idleUpdateStatus,
+  checkForUpdates: idleUpdateStatus,
+  downloadUpdate: idleUpdateStatus,
+  installUpdate: idleUpdateStatus,
   onUpdateStatus: (_callback: (status: UpdateStatus) => void) => () => {},
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
   setSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
