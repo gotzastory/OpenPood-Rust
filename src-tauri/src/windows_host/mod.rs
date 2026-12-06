@@ -14,6 +14,9 @@ use tokio::time::{timeout, Duration as TokioDuration};
 
 const REQUEST_TIMEOUT_MS: u64 = 5_000;
 const READY_TIMEOUT_MS: u64 = 15_000;
+/// Win32 process creation flag; see `spawn_host`.
+#[cfg(windows)]
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub const HOST_SCRIPT: &str = r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -305,7 +308,13 @@ impl WinHostHandle {
         guard.pending.clear();
         guard.ready = false;
 
-        let mut child = Command::new("powershell.exe")
+        let mut command = Command::new("powershell.exe");
+        // CREATE_NO_WINDOW: give the host no console at all. Without it,
+        // Windows 11 opens a Windows Terminal window for powershell.exe,
+        // and `-WindowStyle Hidden` cannot hide that window.
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command
             .args([
                 "-NoProfile",
                 "-NonInteractive",
