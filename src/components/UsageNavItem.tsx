@@ -71,7 +71,7 @@ export function UsageNavItem() {
       />
       {open && (
         <div className="menu-title block w-full min-w-0 px-1 py-1 font-normal normal-case whitespace-normal">
-        <div id={PANEL_ID} className="w-full min-w-0 rounded-lg border border-base-300 bg-base-200 p-3 text-xs font-normal normal-case whitespace-normal text-base-content">
+        <div id={PANEL_ID} className="w-full min-w-0 rounded-xl border border-base-300 bg-base-100 p-3 text-xs font-normal normal-case whitespace-normal text-base-content">
           <div className="flex items-center justify-between gap-2">
             <p className="min-w-0 text-base-content/65">{headline?.label ?? "เครดิต OpenRouter"}</p>
             <div className="tooltip tooltip-left" data-tip="รีเฟรช">

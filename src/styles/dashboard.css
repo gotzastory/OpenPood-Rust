@@ -6,7 +6,7 @@
 .dashboard-shell .menu {
   --menu-active-bg: transparent;
   --menu-active-fg: var(--color-base-content);
-  --menu-row: 2.75rem;
+  --menu-row: 2.5rem;
   --menu-line: 1.75;
   width: 100%;
   min-width: 0;
@@ -36,7 +36,8 @@
   padding: 0 0.75rem !important;
   position: relative;
   overflow: visible;
-  color: color-mix(in oklab, var(--color-base-content) 65%, var(--color-base-100));
+  /* Quiet sidebar: inactive rows sit back; only the active row is full contrast. */
+  color: color-mix(in oklab, var(--color-base-content) 58%, var(--color-base-200));
   background-color: transparent;
   background-image: none;
   box-shadow: none;
@@ -71,7 +72,7 @@
   background-color: transparent !important;
   background-image: none !important;
   box-shadow: none !important;
-  color: color-mix(in oklab, var(--color-base-content) 85%, var(--color-base-100)) !important;
+  color: color-mix(in oklab, var(--color-base-content) 85%, var(--color-base-200)) !important;
   font-weight: 400 !important;
 }
 .dashboard-shell .menu > li > button.menu-active,
@@ -85,9 +86,9 @@
 .dashboard-shell .menu > li > button.menu-active::before {
   content: "";
   position: absolute;
-  left: 8px;
-  top: 6px;
-  bottom: 6px;
+  left: 6px;
+  top: 12px;
+  bottom: 12px;
   width: 3px;
   border-radius: 999px;
   background: var(--color-primary);
@@ -274,12 +275,31 @@
   clip-path: inset(0 72% 0 0);
 }
 
-/* History copy tooltip: anchor the bubble's right edge to the button instead of
-   centering it, and use the small size, so it stays inside the action column and
-   the table's overflow box. The arrow stays centered on the button. */
-.history-copy-tip.tooltip[data-tip]::before {
-  --tt-trans: 0%;
-  left: auto;
-  right: 0;
-  font-size: 0.75rem;
+/* Home (Figma Desktop 01): mic orb in the hero, hover on recent rows. */
+.home-orb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 104px;
+  height: 104px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  box-shadow:
+    0 0 0 6px color-mix(in oklab, var(--color-primary) 22%, transparent),
+    0 12px 32px color-mix(in oklab, var(--color-primary) 30%, transparent);
+}
+.home-orb .icon {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.6;
+}
+.home-recent-row:hover {
+  background-color: color-mix(in oklab, var(--color-base-content) 4%, transparent);
+}
+
+/* History (Figma Desktop 02): one card per entry instead of a table row. */
+.history-entry:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
 }
