@@ -14,6 +14,17 @@ const LABELS: Record<UpdatePhase, string> = {
   error: 'เช็กหรือดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง',
 };
 
+// TODO(B8): set this to true when the updater checks on launch and every 6 hours.
+export const SHOW_IDLE_UPDATE_SCHEDULE = false;
+
+export function updateStatusLine(
+  phase: UpdatePhase,
+  showIdleSchedule: boolean = SHOW_IDLE_UPDATE_SCHEDULE,
+): string | null {
+  if (phase === 'idle' && !showIdleSchedule) return null;
+  return LABELS[phase];
+}
+
 export function UpdatePanel() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [pending, setPending] = useState(false);
@@ -41,6 +52,7 @@ export function UpdatePanel() {
   };
   const working = pending || status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
   const spinning = status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
+  const line = status ? updateStatusLine(status.phase) : null;
 
   return (
     <section className="card card-border mt-5 rounded-2xl bg-base-100" aria-labelledby="updates-title">
@@ -49,21 +61,23 @@ export function UpdatePanel() {
         <p className="text-sm text-base-content/65">
           {status ? `เวอร์ชันปัจจุบัน ${status.currentVersion}${status.version ? ` → ${status.version}` : ''}` : 'กำลังโหลด…'}
         </p>
-        <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm">
-          {status && !spinning && (
-            <span
-              className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : 'status-neutral'}`}
-              aria-hidden="true"
-            />
-          )}
-          {spinning && (
-            <span
-              className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-base-content/20 border-t-primary"
-              aria-hidden="true"
-            />
-          )}
-          <span>{status ? LABELS[status.phase] : ''}</span>
-        </p>
+        {line && (
+          <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm">
+            {status && !spinning && (
+              <span
+                className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : 'status-neutral'}`}
+                aria-hidden="true"
+              />
+            )}
+            {spinning && (
+              <span
+                className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-base-content/20 border-t-primary"
+                aria-hidden="true"
+              />
+            )}
+            <span>{line}</span>
+          </p>
+        )}
         {status?.phase === 'downloading' && (
           <div>
             <progress className="progress progress-primary w-full" max={100} value={status.percent ?? 0} aria-label="ความคืบหน้าดาวน์โหลด" />
