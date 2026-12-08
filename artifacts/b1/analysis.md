@@ -22,7 +22,7 @@ After a successful dictate or translate, the target app receives the transcript 
 - `text/plain`, `text/html`, `text/rtf`
 - `image/png`, `image/jpeg`, `image/bmp`
 
-Any other name exposed by `clipboard.availableFormats()` throws `unsupported clipboard format` (line 19). If the native host says the clipboard is non-empty and Electron sees no formats, it throws `unexposed clipboard format` (line 20). An empty image throws (line 29). Byte size is `Buffer.byteLength` of the three text fields plus `width * height * 4` for an image, and anything over `RUNTIME.maxClipboardBytes` (`src/lib/runtimeConfig.ts`, 32 MiB) throws `clipboard snapshot too large` (line 34).
+Any other name exposed by `clipboard.availableFormats()` throws `unsupported clipboard format` (line 19). If the native host says the clipboard is non-empty and Electron sees no formats, it throws `unexposed clipboard format` (line 20). An empty image throws (line 29). The size check (`pasteText.ts` lines 26–34) adds `Buffer.byteLength` of plain text, HTML, and RTF, then adds the image once as `width * height * 4`. A clipboard that also holds `CF_DIB`, `CF_DIBV5`, `PNG`, and `JFIF` is still one image in that formula. Anything over `RUNTIME.maxClipboardBytes` (`src/lib/runtimeConfig.ts`, 32 MiB) throws `clipboard snapshot too large` (line 34). B1 uses that same accounting. Summing those image formats would put a 1440p snip near the cap and a 4K snip over it, and dictation would refuse to paste.
 
 `pasteAtCursor` (lines 38–93):
 
@@ -137,7 +137,7 @@ The other three bodies match Electron.
 | # | Electron | Rust at `d824b2b` | Checklist item |
 | --- | --- | --- | --- |
 | G1 | After `pasted`, wait 1000 ms and restore text, HTML, RTF, and image together if this paste still owns the clipboard | Sleeps 1000 ms and leaves the transcript (`paste.rs` 150–154). Restore writes text only, and only on the failure paths | 6, `CLIP-ORIGINAL` |
-| G2 | Snapshot refuses unknown formats, unreadable images, and snapshots over 32 MiB, and does not write | `has_unsupported` only clears `can_restore`. Size cap is unused. Image/HTML bytes are never read | 6, Chrome/Edge copy |
+| G2 | Snapshot refuses unknown formats, unreadable images, and a size over 32 MiB, and does not write. The 32 MiB check is text + HTML + RTF byte lengths plus one `width * height * 4` for the image (`pasteText.ts` lines 26–34), not the sum of every image format | `has_unsupported` only clears `can_restore`. Size cap is unused. Image/HTML bytes are never read | 6, 6b, Chrome/Edge copy |
 | G3 | `target-unknown` does not write. Body is `ไม่พบหน้าต่างปลายทาง กรุณาคัดลอกข้อความจาก History` | Writes the transcript. Body says the text is already on the clipboard (`pipeline/mod.rs` 149–152) | 6 when capture fails |
 | G4 | This hotkey’s hwnd only. No hwnd means do not paste | Failed capture keeps the previous `pending_foreground`, and paste also falls back to `last_foreground` (`pipeline/mod.rs` 56–67) | 4 (wrong window) |
 | G5 | Host read failure before the write preserves the clipboard | Host read failure writes the transcript and returns `paste-failed` (`paste.rs` 41–49) | 6 |
@@ -149,7 +149,7 @@ G7 is a behaviour difference, and it is not the F16/F17 bug. The design keeps `R
 ## What already matches and stays
 
 - Format classification in the PowerShell host, including the Chrome/Edge ignore list from the v1.0.3 clipboard fix.
-- Settle 40 ms, restore delay 1000 ms, 32 MiB cap constant, virtual-key Ctrl+V, partial-injection key release.
+- Settle 40 ms, restore delay 1000 ms, 32 MiB cap constant (image counted once, as Electron does), virtual-key Ctrl+V, partial-injection key release.
 - `focus-changed`, `clipboard-preserved`, and `paste-failed` notification copy.
 - History saved before paste (`pipeline/mod.rs` lines 113–116), so a preserved clipboard can still be copied from History.
 - Silence skip, Thai provider errors, and “no paste on pipeline failure”.

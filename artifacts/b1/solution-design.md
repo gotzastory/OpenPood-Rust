@@ -68,7 +68,7 @@ This is the same table as `ClipboardFlags` in `src-tauri/src/windows_host/mod.rs
 - `CF_BITMAP`: `GetDIBits` into a `CF_DIB` blob stored under id `8`. If that fails, the snapshot errors.
 - `CF_PALETTE`: copy palette entries into a restorable blob. If that fails, the snapshot errors.
 - Image with zero size, or a DIB/PNG/JFIF global of length 0: error `unreadable`, same outcome as Electron `pasteText.ts` line 29.
-- Sum of stored byte lengths `> MAX_CLIPBOARD_BYTES` (32 MiB): error `too-large`. For a DIB the cap uses the global size, which is the uncompressed bitmap Electron estimates as `width * height * 4` (`pasteText.ts` lines 30–34).
+- Size cap, matching Electron `pasteText.ts` lines 26–34. `CF_DIB`, `CF_DIBV5`, `PNG`, and `JFIF` are representations of one image, so they contribute once. Accounted bytes are `byte_length(plain text) + byte_length(HTML) + byte_length(RTF) + image_estimate`. Plain text is one payload (`CF_UNICODETEXT`, otherwise `CF_TEXT`, otherwise `CF_OEMTEXT`), the same way Electron has a single `text/plain`. HTML is the `HTML Format` payload. RTF is the `Rich Text Format` payload. `image_estimate` is the largest `width * height * 4` among `CF_DIB` and `CF_DIBV5` (including a `CF_BITMAP` converted to DIB). When no DIB is present, it is the decoded PNG or JFIF `width * height * 4`. The other image formats are still stored for restore and are not added again. `CF_LOCALE` and `CF_PALETTE` are stored and are not added. Over `MAX_CLIPBOARD_BYTES` (32 MiB) is error `too-large`. Engineering Lead approved this rule. Summing the globals would put a 1440p snip (DIB + DIBV5 + PNG) near 30 MiB and a 4K snip over 32 MiB, so dictation would refuse a normal screenshot. A 3840×2160 image counted once is 33,177,600 bytes, under 33,554,432.
 - `FileDrop` or `Unsupported`: the snapshot is not taken; the caller returns `clipboard-preserved`.
 - Host says `has_formats` and every enumerated format was `Ignore` or unreadable: `clipboard-preserved` (Electron’s “unexposed” case, `pasteText.ts` line 20).
 - Host says `has_formats == false` and enumeration is empty: snapshot is empty. Paste is allowed. Restore is `EmptyClipboard`. That is Electron’s “genuinely empty clipboard” test.
@@ -147,9 +147,9 @@ Notification body changes in `maybe_notify_paste` (`pipeline/mod.rs` lines 149�
 | Case | Result |
 | --- | --- |
 | Empty clipboard | Paste, then `EmptyClipboard` on restore. `CLIP-ORIGINAL` is not this case; the checklist copies real text first. |
-| Image (Snipping Tool, screenshot) | DIB / DIBV5 / PNG / JFIF bytes restored together. Bitmap-only clipboard is converted to DIB or the paste is refused. |
+| Image (Snipping Tool, screenshot) | DIB / DIBV5 / PNG / JFIF bytes restored together. The cap counts that image once (`width * height * 4`), so a 4K snip still pastes. Bitmap-only clipboard is converted to DIB or the paste is refused. Checklist 6b: Win+Shift+S, dictate in Notepad, Ctrl+V in Paint shows the same image. |
 | HTML from Chrome or Edge | Raw `HTML Format` plus `CF_UNICODETEXT` restored. Chromium source-URL formats stay in the ignore list, so a copy from the browser does not set `has_unsupported` and does not block dictation. During the grace period the clipboard is plain Unicode, so the page’s input receives the spoken sentence. |
-| Very large HTML | Combined snapshot over 32 MiB → `clipboard-preserved`. History has the transcript. Notification tells the user to copy from History. |
+| Very large HTML or image | Text + HTML + RTF byte lengths, plus one image estimate, over 32 MiB → `clipboard-preserved`. A 10000×10000 image is over the cap. A 3840×2160 image stored as DIB, DIBV5, and PNG is under it. History has the transcript. Notification tells the user to copy from History. |
 | Clipboard locked | Retries for ~100 ms, then `clipboard-preserved`. No overwrite. |
 | Another app copies during snapshot | Sequence mismatch → `clipboard-preserved`, no write. |
 | Another app copies during the 1000 ms | Sequence mismatch → keep their copy. |
@@ -181,6 +181,7 @@ Sentence under test: `ทดสอบ OpenPood หนึ่ง สอง สา�
 | 4 | VS Code: paste into the editor, not the terminal and not the command palette | Capture the Code hwnd while the editor control is focused. Do not fall back to `last_foreground` (that could be Notepad from item 1, or a terminal-focused moment from an older run). No extra chord. If focus has left Code entirely, `RestoreForeground` brings that hwnd back and Ctrl+V hits the control that still owns focus inside it. | U15 `choose_target` ignores a stale hwnd. Manual M4: click the editor, leave the terminal and command palette closed, then speak. |
 | 5 | Notepad, hold `Ctrl+Alt+T`, Thai speech, English text pasted | Existing translate hotkey and `translate_text`. Delivery is the same `paste_at_cursor`. One paste of the English result, then restore. | Manual M5. Unit tests cover the shared paste machine, not the translator. |
 | 6 | After 1–5, Ctrl+V in Notepad yields `CLIP-ORIGINAL`, not the spoken sentence | G1. Restore runs on `pasted` when this paste still owns the clipboard. Wait until the pill is idle so the 1000 ms has elapsed. | U2, U3, U6 (a copy during the grace period is kept). Manual M6. |
+| 6b | Win+Shift+S a region, dictate once in Notepad, Ctrl+V in Paint shows that same image | Snip clipboard (DIB, DIBV5, PNG) is snapshotted, replaced for one Ctrl+V, then restored. The size cap counts the image once, so a 4K region stays under 32 MiB. | U3 restores every image format. U17 keeps 3840×2160 DIB + DIBV5 + PNG under the cap. Manual M6b. |
 | 7a | Tap the hotkey and release without speech: nothing pasted, app does not stick | Existing gate: `isSilentRecording` (`src/runtime/recorder.ts` lines 5–7, `widget.ts` lines 177–182) returns before `runTranscription`. No clipboard write. Widget goes to `skipped` and then idle. | Existing `src/runtime/recorder.test.ts` lines 4–17. Manual M7a. |
 | 7b | Network off, or a bad API key: Thai error, no garbage pasted, then turn the network back on | `provider_json` returns before `paste_at_cursor` (`pipeline/mod.rs` returns `fail` at lines 84–88). Notification title `ทำงานไม่สำเร็จ` (`commands/transcription.rs` lines 65–68). Bodies, unchanged: offline `เชื่อมต่อ Transcription API ไม่สำเร็จ — ตรวจสอบเครือข่ายแล้วลองใหม่`; HTTP 401 `Transcription API error (401): ตรวจสอบ API key และสิทธิ์ใช้งาน`; empty key `ยังไม่ได้ตั้งค่า API key ในหน้า Settings`. | U16 string table. Manual M7b. Paste tests are not invoked on this path. |
 | WARN | Notepad “Run as administrator” does not receive the paste when OpenPood is not elevated | Accepted UIPI limit. Medium-integrity `SendInput` cannot target a high-integrity window. `RestoreForeground` fails the same way. Result is `focus-changed` or `paste-failed` (`input injection blocked` in the host). Transcript stays on the clipboard; the elevated Notepad can Ctrl+V by hand. The app does not request administrator and does not relaunch elevated. Do not use this window for item 6: `CLIP-ORIGINAL` is intentionally replaced so the manual paste still works. | U8 leaves the transcript when injection returns an error. Manual W1, recorded, not a fail. |
@@ -199,7 +200,7 @@ Mirror `electron/pasteText.test.ts`:
 | U1 | target `None` and hwnd `0` | `target-unknown`, zero clipboard writes, zero `send_ctrl_v` |
 | U2 | plain text `CLIP-ORIGINAL`, host returns `pasted` | one transcript write, one `send_ctrl_v(hwnd, new_sequence)`, one restore of `CLIP-ORIGINAL` |
 | U3 | text + HTML + RTF + PNG | restore contains all four; one clipboard open on restore |
-| U4 | `CF_HDROP`, custom name, oversized image (10000×10000×4 > 32 MiB), `has_unsupported`, Chromium source URL alone with HTML | `clipboard-preserved`, no transcript write. Chromium URL plus HTML is restorable |
+| U4 | `CF_HDROP`, custom name, oversized image (10000×10000×4 > 32 MiB, counted once), `has_unsupported`, Chromium source URL alone with HTML | `clipboard-preserved`, no transcript write. Chromium URL plus HTML is restorable |
 | U5 | sequence changes between the two pre-write reads | no transcript write |
 | U6 | sequence changes during the 1000 ms (same text or different) | no restore |
 | U7 | host returns `focus-changed` | transcript left, no restore |
@@ -212,6 +213,7 @@ Mirror `electron/pasteText.test.ts`:
 | U14 | transcript write format list | `CF_UNICODETEXT` only |
 | U15 | `choose_target(pending, last)` | `None` when pending is missing, including when `last` is `Some` |
 | U16 | provider sentences | offline, 401, and empty-key strings as in the checklist row 7b |
+| U17 | 3840×2160 image present as `CF_DIB`, `CF_DIBV5`, and `PNG` | accounted size is one `3840 * 2160 * 4` (33,177,600), under 32 MiB; paste is allowed and all three formats are in the snapshot |
 
 Existing frontend test `src/runtime/recorder.test.ts` stays the silence gate. No new frontend test for B1.
 
@@ -228,6 +230,7 @@ Build under test: installed NSIS, not `tauri dev`, so the process integrity matc
 - M4. VS Code, click inside a `.txt` or `.md` editor. Terminal hidden, command palette closed. Same dictate. Text at the editor caret.
 - M5. Notepad, hold `Ctrl+Alt+T`, speak Thai. English text at the caret. Pill idle.
 - M6. Notepad, Ctrl+V. Result is `CLIP-ORIGINAL`.
+- M6b. Win+Shift+S a region, then dictate once in Notepad. After the pill is idle, Ctrl+V in Paint shows that same image.
 - M7a. Tap `Ctrl+Space` and release at once. No new characters. Pill returns to idle.
 - M7b. Disable the network or replace the API key with a wrong one. Speak. A Thai notification appears (`ทำงานไม่สำเร็จ` plus one of the three bodies). The document gains no new characters. `CLIP-ORIGINAL` is still what Ctrl+V pastes. Restore the network and the real key.
 - W1. Notepad launched with “Run as administrator”, app left as a normal user. Dictate. Text does not appear by itself. Record WARN. Optional: Ctrl+V inside that Notepad pastes the transcript. Skip M6 until `CLIP-ORIGINAL` is copied again.
@@ -246,16 +249,18 @@ Screenshots or a clip for any BLOCK failure, plus SHA and Windows version, as th
 | `src-tauri/src/pipeline/mod.rs` | Paste target is `pending_foreground` only. `target-unknown` body replaced with the Electron sentence. |
 | `src-tauri/src/runtime/hotkeys.rs` | Clear `pending_foreground` at the start of capture. Remove `last_foreground`. |
 | `src-tauri/src/app_state.rs` | Remove `last_foreground`. |
-| `src-tauri/src/windows_host/clipboard.rs` tests and `paste.rs` tests | U1–U16. |
+| `src-tauri/src/windows_host/clipboard.rs` tests and `paste.rs` tests | U1–U17. U17 is the 3840×2160 DIB + DIBV5 + PNG cap case. |
 
 Untouched: `src/` UI, `typeless.ts`, capabilities, `tauri.conf.json` version, updater, Electron import, filler pipeline, history-error notification (those are other chunks).
 
 ## Owner approval
 
+Engineering Lead approved the size-cap rule: one image estimate (`width * height * 4`), with text, HTML, and RTF still counted by byte length. Got’s approval of the other five points is still pending.
+
 1. Snapshot and restore with `windows-rs`, leaving the PowerShell host on flags and `SendInput`.
 2. Keep `RestoreForeground` so items 1–5 still paste if focus moved, which is a deliberate difference from Electron’s `focus-changed` refusal.
 3. Notification strings in the table, especially the `target-unknown` body.
-4. Fail closed (no overwrite) for files, unknown formats, oversize, lock, and probe failure.
+4. Fail closed (no overwrite) for files, unknown formats, oversize, lock, and probe failure. Oversize uses the approved one-image estimate.
 5. Elevated Notepad stays a documented WARN.
 
 After that, implementation is a separate change and a PR. This phase stops here.
