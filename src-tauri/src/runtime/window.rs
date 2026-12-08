@@ -1,12 +1,18 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::tray::{MouseButton, MouseButtonState};
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
-use tauri::Emitter;
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder,
+};
 
 use crate::runtime::ALLOWED_ROUTES;
 
-const MAIN_LABEL: &str = "main";
+pub(crate) const MAIN_LABEL: &str = "main";
+/// Electron `BrowserWindow` width/height. Those are the outer window, not the webview.
+pub const MAIN_OUTER_WIDTH: f64 = 1080.0;
+pub const MAIN_OUTER_HEIGHT: f64 = 720.0;
+pub const MAIN_MIN_OUTER_WIDTH: f64 = 760.0;
+pub const MAIN_MIN_OUTER_HEIGHT: f64 = 520.0;
 const WIDGET_LABEL: &str = "widget";
 /// Gap above the taskbar / work-area bottom edge.
 const WIDGET_BOTTOM_MARGIN_LOGICAL: f64 = 16.0;
@@ -91,10 +97,19 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
     let url = main_window_url(route);
     let win = WebviewWindowBuilder::new(app, MAIN_LABEL, url)
         .title("OpenPood")
-        .inner_size(1080.0, 720.0)
-        .min_inner_size(760.0, 520.0)
+        .inner_size(MAIN_OUTER_WIDTH, MAIN_OUTER_HEIGHT)
+        .min_inner_size(MAIN_MIN_OUTER_WIDTH, MAIN_MIN_OUTER_HEIGHT)
         .build()
         .map_err(|_| "เปิดแอปไม่สำเร็จ".to_string())?;
+    // Menu first, then size: set_size is the webview, and the menu is part of
+    // the chrome we subtract so the outer window is Electron's 1080×720.
+    crate::runtime::menu::attach_main_menu(app, &win).map_err(|_| "เปิดแอปไม่สำเร็จ".to_string())?;
+    apply_outer_bounds(&win);
+    let fitted = win.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        apply_outer_bounds(&fitted);
+    });
     // Onboarding mic test and Settings mic list run in this window (Issue #2).
     crate::runtime::mic_permission::allow_app_microphone(&win);
 
@@ -109,6 +124,38 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
     });
 
     Ok(())
+}
+
+/// Inner size that yields `outer` once `chrome` (title bar, menu, borders) is added.
+pub fn inner_size_for_outer(
+    outer_w: f64,
+    outer_h: f64,
+    chrome_w: f64,
+    chrome_h: f64,
+) -> (f64, f64) {
+    (
+        (outer_w - chrome_w).max(320.0),
+        (outer_h - chrome_h).max(240.0),
+    )
+}
+
+fn apply_outer_bounds(win: &tauri::WebviewWindow) {
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (Ok(outer), Ok(inner)) = (win.outer_size(), win.inner_size()) else {
+        return;
+    };
+    let chrome_w = (outer.width as f64 - inner.width as f64) / scale;
+    let chrome_h = (outer.height as f64 - inner.height as f64) / scale;
+    let (width, height) =
+        inner_size_for_outer(MAIN_OUTER_WIDTH, MAIN_OUTER_HEIGHT, chrome_w, chrome_h);
+    let (min_w, min_h) = inner_size_for_outer(
+        MAIN_MIN_OUTER_WIDTH,
+        MAIN_MIN_OUTER_HEIGHT,
+        chrome_w,
+        chrome_h,
+    );
+    let _ = win.set_size(LogicalSize::new(width, height));
+    let _ = win.set_min_size(Some(LogicalSize::new(min_w, min_h)));
 }
 
 fn main_window_url(route: &str) -> WebviewUrl {
@@ -148,8 +195,14 @@ mod tests {
             .filter(|s| is_tray_open_click(MouseButton::Left, *s))
             .count();
         assert_eq!(opens, 1);
-        assert!(!is_tray_open_click(MouseButton::Right, MouseButtonState::Up));
-        assert!(!is_tray_open_click(MouseButton::Middle, MouseButtonState::Up));
+        assert!(!is_tray_open_click(
+            MouseButton::Right,
+            MouseButtonState::Up
+        ));
+        assert!(!is_tray_open_click(
+            MouseButton::Middle,
+            MouseButtonState::Up
+        ));
     }
 
     #[test]
@@ -185,5 +238,21 @@ mod tests {
             .map(|h| h.join().unwrap())
             .sum();
         assert_eq!(winners, 1);
+    }
+
+    #[test]
+    fn outer_1080_by_720_shrinks_the_webview_by_the_chrome() {
+        assert_eq!(
+            inner_size_for_outer(MAIN_OUTER_WIDTH, MAIN_OUTER_HEIGHT, 2.0, 58.0),
+            (1078.0, 662.0)
+        );
+        assert_eq!(
+            inner_size_for_outer(MAIN_MIN_OUTER_WIDTH, MAIN_MIN_OUTER_HEIGHT, 2.0, 58.0),
+            (758.0, 462.0)
+        );
+        assert_eq!(
+            inner_size_for_outer(MAIN_OUTER_WIDTH, MAIN_OUTER_HEIGHT, 0.0, 0.0),
+            (1080.0, 720.0)
+        );
     }
 }

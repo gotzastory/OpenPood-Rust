@@ -2,14 +2,17 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { isElevenLabsProvider } from "../lib/elevenlabs";
 import { icons } from "../lib/icons";
-import { PAGE_TITLE } from "../lib/uiClasses";
 import type { AppProfile } from "../types";
 
+const LOAD_ERROR = "โหลดไม่สำเร็จ";
+
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  const raw = error instanceof Error ? error.message : "";
+  return /[฀-๿]/.test(raw) ? raw : LOAD_ERROR;
 }
 
-// Saves on every add/remove like the Dictionary page.
+// Profile storage (B3) is not in this build. list/set stay on the typed bridge
+// and currently keep the list in memory only.
 export function AppsPage() {
   const [profiles, setProfiles] = useState<AppProfile[] | null>(null);
   const [sttOnly, setSttOnly] = useState(false);
@@ -31,7 +34,9 @@ export function AppsPage() {
         if (active) setError(errorMessage(err));
       });
     document.getElementById("content")?.focus({ preventScroll: true });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   const save = async (next: AppProfile[]) => {
@@ -58,10 +63,10 @@ export function AppsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <header className="mb-4">
-        <h1 className={PAGE_TITLE}>แอป</h1>
-        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-secondary">
+    <div className="mx-auto w-full max-w-3xl">
+      <header className="mb-5">
+        <h1 className="text-3xl font-semibold tracking-tight">แอป</h1>
+        <p className="mt-1 text-sm text-secondary">
           กำหนดว่าจะปรับข้อความด้วย AI ไหมและใช้โทนแบบไหนเมื่อวางในแต่ละแอป
           แอปที่ตรงกับโปรไฟล์จะใช้ค่านี้แทนสวิตช์ "ปรับข้อความด้วย AI" ในการตั้งค่า
         </p>
@@ -76,13 +81,12 @@ export function AppsPage() {
         <div role="alert" className="alert alert-error alert-soft mb-4 text-sm">{error}</div>
       )}
 
-      <fieldset className="fieldset rounded-box border border-base-300 bg-base-100 p-4" aria-labelledby="app-profiles-title">
-        <legend id="app-profiles-title" className="fieldset-legend text-base font-semibold">โปรไฟล์ตามแอป</legend>
-        <p className="label px-0 text-sm font-normal text-secondary">
+      <section className="rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="app-profiles-title">
+        <h2 id="app-profiles-title" className="text-base font-semibold">โปรไฟล์ตามแอป</h2>
+        <p className="mt-1 text-sm text-secondary">
           ใส่ชื่อโปรแกรมบางส่วนก็ได้ ตัวพิมพ์เล็กใหญ่ไม่มีผล ถ้าตรงหลายโปรไฟล์จะใช้อันบนสุด บันทึกทันที
         </p>
-
-        <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void addProfile(event)}>
+        <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={(event) => void addProfile(event)}>
           <label htmlFor="profile-process-input" className="label flex-col items-stretch px-0">
             ชื่อโปรแกรม
             <input
@@ -123,54 +127,35 @@ export function AppsPage() {
             </button>
           </div>
         </form>
-
-        {profiles === null ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-sm text-secondary" role="status">
-            <span className="loading loading-spinner loading-sm" aria-hidden="true" />
-            กำลังโหลด...
-          </div>
-        ) : profiles.length === 0 ? (
-          <div className="py-10 text-center text-sm text-secondary">ยังไม่มีโปรไฟล์ ทุกแอปใช้การตั้งค่าหลัก</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="table table-sm">
-              <thead>
-                <tr>
-                  <th>โปรแกรม</th>
-                  <th>การปรับ</th>
-                  <th>โทน</th>
-                  <th><span className="sr-only">ลบ</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                {profiles.map((profile) => (
-                  <tr key={profile.process}>
-                    <td className="font-medium break-words">{profile.process}</td>
-                    <td>
-                      <span className={`badge badge-sm ${profile.polish ? "badge-primary badge-soft" : "badge-ghost"}`}>
-                        {profile.polish ? "ปรับด้วย AI" : "ไม่ปรับ"}
-                      </span>
-                    </td>
-                    <td className="break-words text-secondary">{profile.tone || "โทนค่าเริ่มต้น"}</td>
-                    <td className="text-right">
-                      <div className="tooltip tooltip-left" data-tip={`ลบ ${profile.process}`}>
-                        <button
-                          type="button"
-                          aria-label={`ลบโปรไฟล์ ${profile.process}`}
-                          className="btn btn-circle btn-ghost btn-sm min-h-8 w-8 [&_svg]:h-3 [&_svg]:w-3"
-                          onClick={() => void save(profiles.filter((item) => item.process !== profile.process))}
-                        >
-                          <Icon svg={icons.x} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </fieldset>
+        <ul className="list mt-4 rounded-xl border border-base-300">
+          {profiles === null ? (
+            <li className="py-10 text-center text-sm text-secondary">
+              <span className="loading loading-spinner loading-sm mr-2 align-middle" aria-hidden="true" />
+              กำลังโหลด...
+            </li>
+          ) : profiles.length === 0 ? (
+            <li className="py-10 text-center text-sm text-secondary">ยังไม่มีโปรไฟล์ ทุกแอปใช้การตั้งค่าหลัก</li>
+          ) : (
+            profiles.map((profile) => (
+              <li key={profile.process} className="list-row items-center gap-3 border-b border-base-300 px-3 py-2 text-sm last:border-b-0">
+                <span className="min-w-0 break-words font-medium">{profile.process}</span>
+                <span className={`badge badge-sm ${profile.polish ? "badge-primary badge-soft" : "badge-ghost"}`}>
+                  {profile.polish ? "ปรับด้วย AI" : "ไม่ปรับ"}
+                </span>
+                <span className="min-w-0 flex-1 break-words text-secondary">{profile.tone || "โทนค่าเริ่มต้น"}</span>
+                <button
+                  type="button"
+                  aria-label={`ลบโปรไฟล์ ${profile.process}`}
+                  className="btn btn-circle btn-ghost btn-sm"
+                  onClick={() => void save(profiles.filter((item) => item.process !== profile.process))}
+                >
+                  <Icon svg={icons.x} />
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      </section>
     </div>
   );
 }

@@ -49,8 +49,7 @@ describe("resolveInitialTheme", () => {
     expect(html).toContain("หน้าหลัก");
     expect(html).toContain("ประวัติการถอดเสียง");
     expect(html).toContain("คำศัพท์");
-    // Apps page is Phase 2 of the Tauri port.
-    expect(html).not.toContain("แอป");
+    expect(html).toContain("แอป");
     expect(html).toContain("การตั้งค่า");
     expect(html).toContain("ธีมมืด");
     expect(html).not.toContain("ออกจากโปรแกรม");

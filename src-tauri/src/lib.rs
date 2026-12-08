@@ -7,8 +7,6 @@ mod storage;
 mod windows_host;
 
 use app_state::AppState;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
 pub fn notify_failure(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
@@ -48,48 +46,7 @@ pub fn run() {
         app.manage(state);
         app.manage(runtime::hotkeys::HotkeyRegistry::new());
 
-        let open_item = MenuItem::with_id(app, "open_dashboard", "Open Dashboard", true, None::<&str>)?;
-        let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-        let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
-
-        let mut tray_builder = TrayIconBuilder::new()
-            .menu(&tray_menu)
-            .tooltip("OpenPood")
-            .show_menu_on_left_click(false);
-        if let Some(icon) = app.default_window_icon() {
-            tray_builder = tray_builder.icon(icon.clone());
-        }
-        let _tray = tray_builder
-            .on_menu_event(|app, event| match event.id.as_ref() {
-                "open_dashboard" => {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = runtime::window::open_or_focus_main(&app, "/").await;
-                    });
-                }
-                "quit" => {
-                    app.exit(0);
-                }
-                _ => {}
-            })
-            .on_tray_icon_event(|tray, event| {
-                // One left click sends Click twice (down + up); open on release only.
-                if let TrayIconEvent::Click {
-                    button,
-                    button_state,
-                    ..
-                } = event
-                {
-                    if !runtime::window::is_tray_open_click(button, button_state) {
-                        return;
-                    }
-                    let app = tray.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = runtime::window::open_or_focus_main(&app, "/").await;
-                    });
-                }
-            })
-            .build(app)?;
+        runtime::menu::install_tray(app)?;
 
         let settings = app.state::<AppState>().settings.get();
         runtime::autostart::apply_launch_at_startup(app.handle(), settings.launch_at_startup);

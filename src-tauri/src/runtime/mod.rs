@@ -1,6 +1,7 @@
 // Shared limits and timing policy — mirrors src/lib/runtimeConfig.ts.
 pub mod autostart;
 pub mod hotkeys;
+pub mod menu;
 pub mod mic_permission;
 pub mod window;
 
@@ -29,7 +30,14 @@ pub const ELEVENLABS_STT_ONLY_MESSAGE: &str =
 
 pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-pub const ALLOWED_ROUTES: &[&str] = &["/", "/history", "/dictionary", "/settings", "/onboarding"];
+pub const ALLOWED_ROUTES: &[&str] = &[
+    "/",
+    "/history",
+    "/dictionary",
+    "/apps",
+    "/settings",
+    "/onboarding",
+];
 
 pub fn is_loopback_host(host: &str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"

@@ -5,8 +5,7 @@ describe("routeFromHash", () => {
   it("accepts dashboard routes and falls back to home", () => {
     expect(routeFromHash("#/history")).toBe("/history");
     expect(routeFromHash("/settings")).toBe("/settings");
-    // Apps page is Phase 2 of the Tauri port; until then it falls back home.
-    expect(routeFromHash("/apps")).toBe("/");
+    expect(routeFromHash("/apps")).toBe("/apps");
     expect(routeFromHash("#/not-allowed")).toBe("/");
   });
 });

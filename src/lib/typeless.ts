@@ -14,13 +14,14 @@ import type {
 } from "../types";
 import type { UpdateStatus } from "./updateTypes";
 
-// Auto-updater is Phase 2 of the Tauri port: report "disabled" with the real
-// app version so the Settings update panel renders like the Electron one.
+// Updater download/install (B8) is not wired. Report idle, not "Windows only",
+// so an installed build can show the check button. Actions return this same
+// status until a release feed exists.
 let idleUpdate: Promise<UpdateStatus> | undefined;
 function idleUpdateStatus(): Promise<UpdateStatus> {
   idleUpdate ??= getVersion()
-    .catch(() => "0.0.0")
-    .then((currentVersion): UpdateStatus => ({ phase: "disabled", currentVersion, busy: false }));
+    .catch(() => "0.1.0")
+    .then((currentVersion): UpdateStatus => ({ phase: "idle", currentVersion, busy: false }));
   return idleUpdate;
 }
 

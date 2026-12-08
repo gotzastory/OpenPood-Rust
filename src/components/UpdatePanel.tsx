@@ -3,7 +3,7 @@ import type { UpdatePhase, UpdateStatus } from '../lib/updateTypes';
 import { BTN } from '../lib/uiClasses';
 
 const LABELS: Record<UpdatePhase, string> = {
-  disabled: 'อัปเดตได้จากแอปที่ติดตั้งบน Windows เท่านั้น',
+  disabled: 'ตัวอัปเดตยังไม่ถูกเชื่อมกับ release',
   idle: 'เช็กเวอร์ชันใหม่อัตโนมัติเมื่อเปิดแอป และทุก 6 ชั่วโมง',
   checking: 'กำลังเช็กเวอร์ชันใหม่…',
   current: 'คุณใช้เวอร์ชันล่าสุดแล้ว',
@@ -40,6 +40,7 @@ export function UpdatePanel() {
     finally { setPending(false); }
   };
   const working = pending || status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
+  const spinning = status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
 
   return (
     <section className="card card-border mt-5 rounded-2xl bg-base-100" aria-labelledby="updates-title">
@@ -49,14 +50,17 @@ export function UpdatePanel() {
           {status ? `เวอร์ชันปัจจุบัน ${status.currentVersion}${status.version ? ` → ${status.version}` : ''}` : 'กำลังโหลด…'}
         </p>
         <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm">
-          {status && (
+          {status && !spinning && (
             <span
-              className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : status.phase === 'checking' || status.phase === 'downloading' || status.phase === 'installing' ? 'status-info' : 'status-neutral'}`}
+              className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : 'status-neutral'}`}
               aria-hidden="true"
             />
           )}
-          {(status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing') && (
-            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+          {spinning && (
+            <span
+              className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-base-content/20 border-t-primary"
+              aria-hidden="true"
+            />
           )}
           <span>{status ? LABELS[status.phase] : ''}</span>
         </p>
