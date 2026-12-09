@@ -11,8 +11,14 @@ export function formatCredits(value: number): string {
 
 const PANEL_ID = "usage-panel";
 
+interface UsageNavItemProps {
+  /** Icon-only rail: the click opens the sidebar first, then the panel. */
+  collapsed?: boolean;
+  onExpandSidebar?: () => void;
+}
+
 /** Sidebar disclosure for OpenRouter credit usage; renders nothing for other providers. */
-export function UsageNavItem() {
+export function UsageNavItem({ collapsed = false, onExpandSidebar }: UsageNavItemProps = {}) {
   const [result, setResult] = useState<UsageResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -49,15 +55,25 @@ export function UsageNavItem() {
     ? [["วันนี้", usage.daily], ["7 วันล่าสุด", usage.weekly], ["เดือนนี้", usage.monthly]]
     : [];
 
+  const showPanel = open && !collapsed;
+
   return (
-    <li>
+    <li className={collapsed ? "tooltip tooltip-right" : undefined} data-tip={collapsed ? "เครดิต" : undefined}>
       <DashboardNavItem
         label="เครดิต"
         icon={icons.wallet}
         active={false}
-        expanded={open}
+        collapsed={collapsed}
+        expanded={showPanel}
         controls={PANEL_ID}
-        onSelect={() => setOpen((current) => !current)}
+        onSelect={() => {
+          if (collapsed) {
+            onExpandSidebar?.();
+            setOpen(true);
+          } else {
+            setOpen((current) => !current);
+          }
+        }}
         trailing={
           <span className="ml-auto flex items-center gap-1 text-xs tabular-nums">
             {loading ? "..." : headline ? formatCredits(headline.value) : null}
@@ -69,7 +85,7 @@ export function UsageNavItem() {
           </span>
         }
       />
-      {open && (
+      {showPanel && (
         <div className="menu-title block w-full min-w-0 px-1 py-1 font-normal normal-case whitespace-normal">
         <div id={PANEL_ID} className="w-full min-w-0 rounded-xl border border-base-300 bg-base-100 p-3 text-xs font-normal normal-case whitespace-normal text-base-content">
           <div className="flex items-center justify-between gap-2">

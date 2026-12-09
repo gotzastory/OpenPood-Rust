@@ -129,6 +129,32 @@
   line-height: 1.7;
   overflow: visible;
 }
+/* Sidebar rail (64px, title-bar menu button or narrow window): icons only, centred;
+   labels stay in the DOM as sr-only text and show as tooltips. */
+.dashboard-sidebar {
+  transition: width 150ms ease;
+}
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button,
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button:hover,
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button:active,
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button.menu-active,
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button:focus,
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button:focus-visible {
+  justify-content: center;
+  padding: 0 !important;
+}
+.dashboard-sidebar[data-collapsed="true"] .menu > li > button.menu-active::before {
+  left: 2px;
+}
+.dashboard-sidebar .menu > li.tooltip {
+  display: block;
+}
+.dashboard-sidebar .menu > li.tooltip::before {
+  z-index: 30;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-sidebar { transition: none; }
+}
 .dashboard-shell tbody tr:hover,
 .dashboard-shell .list > .list-row:hover {
   background-color: color-mix(in oklab, var(--color-base-content) 3%, transparent);

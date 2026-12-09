@@ -57,6 +57,33 @@ describe("resolveInitialTheme", () => {
     expect(html).not.toContain("quitApp");
   });
 
+  it("renders the custom title bar with window buttons and the sidebar toggle", () => {
+    vi.stubGlobal("location", { hash: "#/" });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
+    const html = renderToStaticMarkup(createElement(DashboardPage));
+    expect(html).toContain('data-tauri-drag-region="deep"');
+    expect(html).toContain('aria-label="ย่อหน้าต่าง"');
+    expect(html).toContain('aria-label="ขยายหน้าต่าง"');
+    expect(html).toContain('aria-label="ปิดหน้าต่าง (ซ่อนไปที่ถาดระบบ)"');
+    expect(html).toContain('aria-label="ยุบเมนูด้านข้าง"');
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('aria-controls="dashboard-sidebar"');
+    expect(html).toContain('data-collapsed="false"');
+  });
+
+  it("starts as an icon rail in a narrow window, labels kept for screen readers", () => {
+    vi.stubGlobal("location", { hash: "#/" });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
+    const html = renderToStaticMarkup(createElement(DashboardPage));
+    expect(html).toContain('data-collapsed="true"');
+    expect(html).toContain('aria-label="ขยายเมนูด้านข้าง"');
+    expect(html).toContain('data-tip="หน้าหลัก"');
+    expect(html).toContain('<span class="sr-only">หน้าหลัก</span>');
+    expect(html).not.toContain("พูดให้เป็นข้อความ");
+  });
+
   it("falls back to the OS preference when storage throws", () => {
     stubEnvironment(() => {
       throw new Error("storage blocked");
