@@ -11,17 +11,18 @@ import {
   type TranscriptionModel,
 } from "../lib/transcriptionModels";
 import { StatusToast } from "../components/StatusToast";
+import { Icon } from "../components/Icon";
+import { icons } from "../lib/icons";
 import {
   BTN_PRIMARY,
   FIELD_INPUT,
   FIELD_LABEL,
   FIELD_SELECT,
-  PAGE_TITLE,
 } from "../lib/uiClasses";
 
 type ProviderKey = "openai" | "openrouter" | "gemini" | "elevenlabs" | "custom";
 
-type SettingsForm = Pick<
+export type SettingsForm = Pick<
   AppSettings,
   | "apiBaseUrl"
   | "model"
@@ -104,6 +105,8 @@ function initialForm(settings: AppSettings): SettingsForm {
 
 export function SettingsPage() {
   const [form, setForm] = useState<SettingsForm | null>(null);
+  // Last saved values, to show the "unsaved changes" note in the save bar.
+  const [savedForm, setSavedForm] = useState<SettingsForm | null>(null);
   const [provider, setProvider] = useState<ProviderKey>("custom");
   const micList = useMicDevices();
   const [loadingError, setLoadingError] = useState(false);
@@ -119,6 +122,7 @@ export function SettingsPage() {
       .then((settings) => {
         if (!active) return;
         setForm(initialForm(settings));
+        setSavedForm(initialForm(settings));
         setProvider(detectProvider(settings.apiBaseUrl));
       })
       .catch((error: unknown) => {
@@ -180,6 +184,7 @@ export function SettingsPage() {
         saveHistory: form.saveHistory,
       });
       setForm(initialForm(next));
+      setSavedForm(initialForm(next));
       setProvider(detectProvider(next.apiBaseUrl));
       setMessage({ text: "บันทึกแล้ว", kind: "success" });
     } catch (error: unknown) {
@@ -212,18 +217,21 @@ export function SettingsPage() {
 
   const models = provider === "custom" ? [] : PROVIDER_PRESETS[provider].models;
   const sttOnly = isElevenLabsProvider(form);
+  const dirty = isSettingsDirty(form, savedForm);
 
   return (
     <div className="settings-page mx-auto w-full">
-      <header className="mb-4">
-        <h1 className={PAGE_TITLE}>การตั้งค่า</h1>
+      <header className="mb-5">
+        <h1 className="text-3xl font-semibold tracking-tight">การตั้งค่า</h1>
         <p className="mt-1 text-sm text-secondary">
           ตั้งค่าการถอดเสียง ผลลัพธ์ และอุปกรณ์ของ OpenPood
         </p>
       </header>
 
       <div className="settings-columns">
-        <fieldset className="fieldset rounded-box border border-base-300 bg-base-100 p-4" aria-labelledby="provider-title">
+        {/* Left column: provider card + update card, so both columns end on one line. */}
+        <div className="settings-columns-main">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title">
           <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
           <label className={FIELD_LABEL} htmlFor="settings-provider">ผู้ให้บริการ</label>
           <select
@@ -305,9 +313,11 @@ export function SettingsPage() {
             </div>
           )}
         </fieldset>
+        <UpdatePanel />
+        </div>
 
         <div className="settings-columns-side">
-        <fieldset className="fieldset rounded-box border border-base-300 bg-base-100 p-4" aria-labelledby="output-title">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="output-title">
           <legend id="output-title" className="fieldset-legend text-base font-semibold">ผลลัพธ์และการแปล</legend>
           <label className={FIELD_LABEL} htmlFor="settings-translate">แปลเป็นภาษา (โหมด Translate)</label>
           <select
@@ -346,7 +356,7 @@ export function SettingsPage() {
           />
         </fieldset>
 
-        <fieldset className="fieldset rounded-box border border-base-300 bg-base-100 p-4" aria-labelledby="device-title">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="device-title">
           <legend id="device-title" className="fieldset-legend text-base font-semibold">อุปกรณ์และระบบ</legend>
           <label className={FIELD_LABEL} htmlFor="settings-mic">ไมโครโฟน</label>
           <select
@@ -404,25 +414,39 @@ export function SettingsPage() {
         </div>
       </div>
 
-      <UpdatePanel />
-
       {/* Sticky so the save action stays in reach while scrolling the long form.
           The negative bottom offset and margin cancel #content's py-5 / lg:py-8,
           so the bar sits flush with the window edge (no form content shows
           underneath) and has the same py-3 height at every window size. */}
-      <div className="settings-save-bar sticky -bottom-5 z-10 -mb-5 mt-4 flex items-center justify-end border-t border-base-300 bg-base-200 py-3 lg:-bottom-8 lg:-mb-8">
+      <div className="settings-save-bar sticky -bottom-5 z-10 -mb-5 mt-4 flex items-center justify-end gap-4 border-t border-base-300 bg-base-200 py-3 lg:-bottom-6 lg:-mb-6">
+        {dirty && !saving && (
+          <p role="status" className="text-xs text-secondary">มีการเปลี่ยนแปลงที่ยังไม่บันทึก</p>
+        )}
         <button
           type="button"
           className={`${BTN_PRIMARY} px-5`}
           disabled={saving}
           onClick={() => void save()}
         >
-          {saving && <span className="loading loading-spinner loading-xs" aria-hidden="true" />}
+          {saving ? (
+            <span className="loading loading-spinner loading-xs" aria-hidden="true" />
+          ) : (
+            <Icon svg={icons.check} />
+          )}
           {saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}
         </button>
       </div>
       <StatusToast text={message.text} kind={message.kind} raised />
     </div>
+  );
+}
+
+/** True when the form differs from the last saved values (a typed API key counts). */
+export function isSettingsDirty(form: SettingsForm | null, saved: SettingsForm | null): boolean {
+  if (!form || !saved) return false;
+  if (form.apiKey.trim()) return true;
+  return (Object.keys(form) as (keyof SettingsForm)[]).some(
+    (key) => key !== "apiKey" && form[key] !== saved[key],
   );
 }
 

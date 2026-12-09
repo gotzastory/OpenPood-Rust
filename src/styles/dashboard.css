@@ -6,7 +6,7 @@
 .dashboard-shell .menu {
   --menu-active-bg: transparent;
   --menu-active-fg: var(--color-base-content);
-  --menu-row: 2.75rem;
+  --menu-row: 2.5rem;
   --menu-line: 1.75;
   width: 100%;
   min-width: 0;
@@ -36,7 +36,8 @@
   padding: 0 0.75rem !important;
   position: relative;
   overflow: visible;
-  color: color-mix(in oklab, var(--color-base-content) 65%, var(--color-base-100));
+  /* Quiet sidebar: inactive rows sit back; only the active row is full contrast. */
+  color: color-mix(in oklab, var(--color-base-content) 58%, var(--color-base-200));
   background-color: transparent;
   background-image: none;
   box-shadow: none;
@@ -71,7 +72,7 @@
   background-color: transparent !important;
   background-image: none !important;
   box-shadow: none !important;
-  color: color-mix(in oklab, var(--color-base-content) 85%, var(--color-base-100)) !important;
+  color: color-mix(in oklab, var(--color-base-content) 85%, var(--color-base-200)) !important;
   font-weight: 400 !important;
 }
 .dashboard-shell .menu > li > button.menu-active,
@@ -85,9 +86,9 @@
 .dashboard-shell .menu > li > button.menu-active::before {
   content: "";
   position: absolute;
-  left: 8px;
-  top: 6px;
-  bottom: 6px;
+  left: 6px;
+  top: 12px;
+  bottom: 12px;
   width: 3px;
   border-radius: 999px;
   background: var(--color-primary);
@@ -177,6 +178,7 @@
   container-name: settings;
 }
 .settings-columns,
+.settings-columns-main,
 .settings-columns-side {
   display: flex;
   flex-direction: column;
@@ -187,7 +189,32 @@
   .settings-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
+    /* Both columns end on the same line: the last card of the shorter
+       column grows to fill it (no empty gap under the left column). */
+    align-items: stretch;
+  }
+  .settings-columns-main > :last-child,
+  .settings-columns-side > :last-child {
+    flex: 1 1 auto;
+  }
+}
+/* The update card sits inside the left column; the column gap spaces it.
+   In the one-column layout it moves back to the end, after all settings. */
+.settings-columns-main > section.card {
+  margin-top: 0;
+}
+/* daisyUI lets card-body paragraphs grow; keep the text packed at the top
+   when the card is stretched to the column height. */
+.settings-columns-main > section.card .card-body > p {
+  flex-grow: 0;
+}
+@container settings (max-width: 45.99rem) {
+  .settings-columns-main,
+  .settings-columns-side {
+    display: contents;
+  }
+  .settings-columns-main > section.card {
+    order: 1;
   }
 }
 .dashboard-shell .settings-columns fieldset.fieldset {
@@ -274,12 +301,47 @@
   clip-path: inset(0 72% 0 0);
 }
 
-/* History copy tooltip: anchor the bubble's right edge to the button instead of
-   centering it, and use the small size, so it stays inside the action column and
-   the table's overflow box. The arrow stays centered on the button. */
-.history-copy-tip.tooltip[data-tip]::before {
-  --tt-trans: 0%;
-  left: auto;
-  right: 0;
-  font-size: 0.75rem;
+/* Home (Figma Desktop 01): mic orb in the hero, hover on recent rows. */
+.home-orb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 104px;
+  height: 104px;
+  border-radius: 999px;
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  box-shadow:
+    0 0 0 6px color-mix(in oklab, var(--color-primary) 22%, transparent),
+    0 12px 32px color-mix(in oklab, var(--color-primary) 30%, transparent);
+}
+.home-orb .icon {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.6;
+}
+.home-recent-row:hover {
+  background-color: color-mix(in oklab, var(--color-base-content) 4%, transparent);
+}
+
+/* Home mode cards: identical at rest (neither mode is "selected"); hover and
+   keyboard focus on the card's button tint the border, focus adds a ring. */
+.home-mode-card {
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.home-mode-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
+}
+.home-mode-card:has(:focus-visible) {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-mode-card { transition: none; }
+}
+
+/* History (Figma Desktop 02): one card per entry instead of a table row. */
+.history-entry:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
 }

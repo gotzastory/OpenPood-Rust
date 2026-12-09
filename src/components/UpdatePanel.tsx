@@ -42,7 +42,7 @@ export function UpdatePanel() {
   const working = pending || status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
 
   return (
-    <section className="card card-border mt-5 bg-base-100" aria-labelledby="updates-title">
+    <section className="card card-border mt-5 rounded-2xl bg-base-100" aria-labelledby="updates-title">
       <div className="card-body gap-3 p-6">
         <h2 id="updates-title" className="text-base font-semibold">อัปเดต OpenPood</h2>
         <p className="text-sm text-base-content/65">

@@ -70,15 +70,16 @@ export function DashboardPage() {
 
   return (
     <div className="dashboard-shell flex h-screen bg-base-200 text-base-content">
+      {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead. */}
       <aside
-        className="flex w-52 shrink-0 flex-col border-r border-base-300 bg-base-100"
+        className="dashboard-sidebar flex w-60 shrink-0 flex-col border-r border-base-300 bg-base-200"
         aria-label="เมนูหลัก"
       >
         <div className="px-4 pt-5 pb-4">
           <span className="brand-logo max-w-full" role="img" aria-label="OpenPood" />
           <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
         </div>
-        <ul className="menu menu-vertical w-full flex-1 px-2" aria-label="หน้าหลัก">
+        <ul className="menu menu-vertical w-full flex-1 gap-1 px-3" aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
             <li key={item.route}>
               <DashboardNavItem
@@ -92,7 +93,7 @@ export function DashboardPage() {
             </li>
           ))}
         </ul>
-        <ul className="menu menu-vertical mt-auto w-full border-t border-base-300 px-2 py-2" aria-label="เครื่องมือ">
+        <ul className="menu menu-vertical mt-auto w-full gap-1 px-3 py-3" aria-label="เครื่องมือ">
           <UsageNavItem key={navigation.refreshKey} />
           <li>
             <DashboardNavItem
@@ -121,7 +122,7 @@ export function DashboardPage() {
         </ul>
       </aside>
       <main
-        className="dashboard-scrollbar min-w-0 flex-1 overflow-y-auto px-4 py-5 outline-none lg:px-8 lg:py-8"
+        className="dashboard-scrollbar min-w-0 flex-1 overflow-y-auto px-4 py-5 outline-none lg:px-8 lg:py-6"
         id="content"
         tabIndex={-1}
       >

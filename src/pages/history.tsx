@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { icons } from "../lib/icons";
 import type { HistoryEntry } from "../types";
-import { BTN, EMPTY_STATE, PAGE_TITLE } from "../lib/uiClasses";
+import { BTN, EMPTY_STATE } from "../lib/uiClasses";
 import { StatusToast } from "../components/StatusToast";
 import { HistoryEntryCard } from "../components/HistoryEntryCard";
 import { RUNTIME } from '../lib/runtimeConfig';
+import { groupByDay } from "../lib/historyGroups";
 
 export function HistoryPage() {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
@@ -104,16 +105,17 @@ export function HistoryPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <header className="mb-4 flex items-start justify-between gap-4">
-        <div>
-          <h1 className={PAGE_TITLE}>ประวัติการถอดเสียง</h1>
+      <header className="mb-5 flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-semibold tracking-tight">ประวัติการถอดเสียง</h1>
           <p className="mt-1 text-sm text-secondary">
-            ข้อความถูกเข้ารหัสเก็บในเครื่องนี้
+            ข้อความถูกเข้ารหัสเก็บในเครื่องนี้ · ปิดการบันทึกได้ใน Settings
+            {entries?.length ? <> · <span className="tabular-nums">{entries.length}</span> รายการ</> : null}
           </p>
         </div>
         <button
           type="button"
-          className={BTN}
+          className={`${BTN} shrink-0`}
           disabled={!entries?.length}
           onClick={() => void clearHistory()}
         >
@@ -160,39 +162,42 @@ export function HistoryPage() {
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-box border border-base-300 bg-base-100">
-          <table className="table table-sm">
-            <thead>
-              <tr>
-                <th>เวลา</th>
-                <th>ข้อความ</th>
-                <th>โมเดล</th>
-                <th>คำ</th>
-                <th>ระยะเวลา</th>
-                <th><span className="sr-only">การทำงาน</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleEntries?.map((entry) => (
-                <HistoryEntryCard
-                  key={entry.id}
-                  entry={entry}
-                  copied={copiedId === entry.id}
-                  onCopy={() => void copyEntry(entry)}
-                />
-              ))}
-            </tbody>
-          </table>
+        <div className="flex flex-col gap-5">
+          {groupByDay(visibleEntries ?? []).map((group) => (
+            <section key={group.key} aria-label={group.label}>
+              <h2 className="mb-2 text-xs font-medium text-secondary">{group.label}</h2>
+              <ul className="flex flex-col gap-2.5">
+                {group.entries.map((entry) => (
+                  <HistoryEntryCard
+                    key={entry.id}
+                    entry={entry}
+                    copied={copiedId === entry.id}
+                    onCopy={() => void copyEntry(entry)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
       )}
       {!loadError && pageCount > 1 && (
-        <nav aria-label="หน้าประวัติ" className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <p aria-live="polite" className="text-sm text-secondary">หน้า {currentPage + 1} / {pageCount} · {entries?.length} รายการ</p>
-          <div className="join">
-            <button type="button" className="btn join-item" disabled={currentPage === 0}
-              onClick={() => setPage(currentPage - 1)}>ก่อนหน้า</button>
-            <button type="button" className="btn join-item" disabled={currentPage + 1 >= pageCount}
-              onClick={() => setPage(currentPage + 1)}>ถัดไป</button>
+        // Sits right under the last card (in flow, not pinned to the window bottom).
+        <nav aria-label="หน้าประวัติ" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-base-300 pt-4">
+          <p aria-live="polite" className="text-xs tabular-nums text-secondary">
+            หน้า {currentPage + 1} จาก {pageCount} · รายการ {currentPage * RUNTIME.historyPageSize + 1}–
+            {Math.min((currentPage + 1) * RUNTIME.historyPageSize, entries?.length ?? 0)} จาก {entries?.length ?? 0}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className={BTN} disabled={currentPage === 0}
+              onClick={() => setPage(currentPage - 1)}>
+              <Icon svg={icons.chevronLeft} />
+              <span>ก่อนหน้า</span>
+            </button>
+            <button type="button" className={BTN} disabled={currentPage + 1 >= pageCount}
+              onClick={() => setPage(currentPage + 1)}>
+              <span>ถัดไป</span>
+              <Icon svg={icons.chevronRight} />
+            </button>
           </div>
         </nav>
       )}
