@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useState } from "react";
 import { DashboardNavItem } from "../components/DashboardNavItem";
 import { TitleBar } from "../components/TitleBar";
+import { AboutDialog } from "../components/AboutDialog";
+import type { AppMenuAction } from "../lib/appMenu";
 import { UsageNavItem } from "../components/UsageNavItem";
 import { icons } from "../lib/icons";
 import {
@@ -117,6 +119,16 @@ export function DashboardPage() {
     if (collapsed) onToggleSidebar();
   };
 
+  const [aboutOpen, setAboutOpen] = useState(false);
+  // App menu (title-bar hamburger, Figma "Menu open"). Window and Edit
+  // commands are handled in TitleBar / AppMenu; these are the app ones.
+  const onMenuAction = (action: AppMenuAction) => {
+    if (action === "toggleSidebar") onToggleSidebar();
+    else if (action === "toggleTheme") setTheme((current) => (current === "light" ? "dark" : "light"));
+    else if (action === "about") setAboutOpen(true);
+    else if (action.startsWith("go:")) location.hash = action.slice(3);
+  };
+
   const navItem = (label: string, icon: string, active: boolean, onSelect: () => void, pressed?: boolean) => (
     <li className={collapsed ? "tooltip tooltip-right" : undefined} data-tip={collapsed ? label : undefined}>
       <DashboardNavItem
@@ -132,10 +144,15 @@ export function DashboardPage() {
 
   return (
     <div className="dashboard-shell flex h-screen flex-col bg-base-200 text-base-content">
-      <TitleBar sidebar={{ collapsed, controls: SIDEBAR_ID, onToggle: onToggleSidebar }} />
+      <TitleBar
+        menu={{
+          context: { sidebarCollapsed: collapsed, theme, route: navigation.route },
+          onAction: onMenuAction,
+        }}
+      />
       <div className="flex min-h-0 flex-1">
       {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead.
-          The logo lives in the title bar; the menu button there folds this to a 64px rail. */}
+          The logo lives in the title bar; View → "ยุบแถบด้านข้าง" in its menu folds this to a 64px rail. */}
       <aside
         id={SIDEBAR_ID}
         className={`dashboard-sidebar flex shrink-0 flex-col border-r border-base-300 bg-base-200 ${collapsed ? "w-16" : "w-60"}`}
@@ -191,6 +208,7 @@ export function DashboardPage() {
         )}
       </main>
       </div>
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
     </div>
   );
 }
