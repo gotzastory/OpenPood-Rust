@@ -7,6 +7,7 @@ import { StatusToast } from "../components/StatusToast";
 import { HistoryEntryCard } from "../components/HistoryEntryCard";
 import { RUNTIME } from '../lib/runtimeConfig';
 import { groupByDay } from "../lib/historyGroups";
+import { keycapLabel } from "../lib/hotkey";
 
 export function HistoryPage() {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
@@ -109,13 +110,14 @@ export function HistoryPage() {
         <div className="min-w-0">
           <h1 className="text-3xl font-semibold tracking-tight">ประวัติการถอดเสียง</h1>
           <p className="mt-1 text-sm text-secondary">
-            ข้อความถูกเข้ารหัสเก็บในเครื่องนี้ · ปิดการบันทึกได้ใน Settings
+            {/* Matches the Rust store: MAX_HISTORY_ENTRIES = 500, text sealed with DPAPI (src-tauri/src/crypto.rs). */}
+            เก็บสูงสุด 500 รายการ เข้ารหัสในเครื่องด้วย Windows DPAPI · ปิดการบันทึกได้ที่ Settings
             {entries?.length ? <> · <span className="tabular-nums">{entries.length}</span> รายการ</> : null}
           </p>
         </div>
         <button
           type="button"
-          className={`${BTN} shrink-0`}
+          className={`${BTN} history-clear-btn shrink-0`}
           disabled={!entries?.length}
           onClick={() => void clearHistory()}
         >
@@ -153,7 +155,7 @@ export function HistoryPage() {
           <p className="max-w-md leading-relaxed text-secondary">
             {hotkey ? (
               <>
-                กด <kbd className="kbd kbd-sm">{hotkey}</kbd> ค้างไว้แล้วพูด
+                กด <kbd className="kbd kbd-sm">{hotkey.split("+").map(keycapLabel).join("+")}</kbd> ค้างไว้แล้วพูด
               </>
             ) : (
               "กดปุ่มลัดค้างไว้แล้วพูด"
