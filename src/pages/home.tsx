@@ -46,7 +46,7 @@ function MetaItem({ label, value, mono = false }: { label: string; value: string
 
 function StatCard({ label, value, unit }: { label: string; value: number; unit?: string }) {
   return (
-    <div className={`${CARD} rounded-xl px-5 py-4`}>
+    <div className={`${CARD} flex flex-col justify-center rounded-xl px-5 py-4`}>
       <p className="text-xs text-secondary">{label}</p>
       <p className="mt-1 flex items-baseline gap-1.5">
         <span className="text-2xl font-semibold tabular-nums">{value.toLocaleString("th-TH")}</span>
@@ -190,11 +190,12 @@ export function HomePage() {
         <h2 id="modes-title" className="sr-only">ปุ่มลัด</h2>
         <div className="grid gap-4 lg:grid-cols-2">
           {MODES.map((mode) => {
-            const primary = mode.settingsKey === "hotkey";
+            // Both modes are always available (each has its own hotkey), so the cards
+            // look the same at rest; only hover / keyboard focus highlights one.
             return (
-              <div key={mode.settingsKey} className={`${CARD} flex flex-col gap-4 p-5 ${primary ? "border-primary" : ""}`}>
+              <div key={mode.settingsKey} className={`${CARD} home-mode-card flex flex-col gap-4 p-5`}>
                 <div className="flex items-center gap-3">
-                  <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 [&_svg]:h-5 [&_svg]:w-5 ${primary ? "text-primary" : "text-secondary"}`}>
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary [&_svg]:h-5 [&_svg]:w-5">
                     <Icon svg={mode.icon} />
                   </div>
                   <h3 className="min-w-0 flex-1 text-base font-medium">{mode.name}</h3>
@@ -260,7 +261,7 @@ export function HomePage() {
           )}
         </section>
 
-        <section aria-labelledby="stats-title" className="grid grid-cols-2 gap-3">
+        <section aria-labelledby="stats-title" className="grid auto-rows-fr grid-cols-2 gap-3">
           <h2 id="stats-title" className="sr-only">การใช้งานของคุณ</h2>
           <StatCard label="เวลาที่ใช้พูด" value={stats.totalMinutes} unit="นาที" />
           <StatCard label="จำนวนคำ" value={stats.totalWords} unit="คำ" />

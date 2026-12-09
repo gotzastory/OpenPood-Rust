@@ -178,6 +178,7 @@
   container-name: settings;
 }
 .settings-columns,
+.settings-columns-main,
 .settings-columns-side {
   display: flex;
   flex-direction: column;
@@ -188,7 +189,32 @@
   .settings-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
+    /* Both columns end on the same line: the last card of the shorter
+       column grows to fill it (no empty gap under the left column). */
+    align-items: stretch;
+  }
+  .settings-columns-main > :last-child,
+  .settings-columns-side > :last-child {
+    flex: 1 1 auto;
+  }
+}
+/* The update card sits inside the left column; the column gap spaces it.
+   In the one-column layout it moves back to the end, after all settings. */
+.settings-columns-main > section.card {
+  margin-top: 0;
+}
+/* daisyUI lets card-body paragraphs grow; keep the text packed at the top
+   when the card is stretched to the column height. */
+.settings-columns-main > section.card .card-body > p {
+  flex-grow: 0;
+}
+@container settings (max-width: 45.99rem) {
+  .settings-columns-main,
+  .settings-columns-side {
+    display: contents;
+  }
+  .settings-columns-main > section.card {
+    order: 1;
   }
 }
 .dashboard-shell .settings-columns fieldset.fieldset {
@@ -297,6 +323,22 @@
 }
 .home-recent-row:hover {
   background-color: color-mix(in oklab, var(--color-base-content) 4%, transparent);
+}
+
+/* Home mode cards: identical at rest (neither mode is "selected"); hover and
+   keyboard focus on the card's button tint the border, focus adds a ring. */
+.home-mode-card {
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.home-mode-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
+}
+.home-mode-card:has(:focus-visible) {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-mode-card { transition: none; }
 }
 
 /* History (Figma Desktop 02): one card per entry instead of a table row. */

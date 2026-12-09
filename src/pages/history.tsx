@@ -181,8 +181,12 @@ export function HistoryPage() {
         </div>
       )}
       {!loadError && pageCount > 1 && (
-        <nav aria-label="หน้าประวัติ" className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <p aria-live="polite" className="text-xs text-secondary">หน้า {currentPage + 1} จาก {pageCount}</p>
+        // Sits right under the last card (in flow, not pinned to the window bottom).
+        <nav aria-label="หน้าประวัติ" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-base-300 pt-4">
+          <p aria-live="polite" className="text-xs tabular-nums text-secondary">
+            หน้า {currentPage + 1} จาก {pageCount} · รายการ {currentPage * RUNTIME.historyPageSize + 1}–
+            {Math.min((currentPage + 1) * RUNTIME.historyPageSize, entries?.length ?? 0)} จาก {entries?.length ?? 0}
+          </p>
           <div className="flex gap-2">
             <button type="button" className={BTN} disabled={currentPage === 0}
               onClick={() => setPage(currentPage - 1)}>

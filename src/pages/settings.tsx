@@ -229,6 +229,8 @@ export function SettingsPage() {
       </header>
 
       <div className="settings-columns">
+        {/* Left column: provider card + update card, so both columns end on one line. */}
+        <div className="settings-columns-main">
         <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title">
           <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
           <label className={FIELD_LABEL} htmlFor="settings-provider">ผู้ให้บริการ</label>
@@ -311,6 +313,8 @@ export function SettingsPage() {
             </div>
           )}
         </fieldset>
+        <UpdatePanel />
+        </div>
 
         <div className="settings-columns-side">
         <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="output-title">
@@ -409,8 +413,6 @@ export function SettingsPage() {
         </fieldset>
         </div>
       </div>
-
-      <UpdatePanel />
 
       {/* Sticky so the save action stays in reach while scrolling the long form.
           The negative bottom offset and margin cancel #content's py-5 / lg:py-8,
