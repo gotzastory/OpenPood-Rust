@@ -41,6 +41,8 @@ pub struct PipelineServices<'a> {
     pub state: &'a AppState,
     pub win_host: &'a WinHost,
     pub http: &'a reqwest::Client,
+    /// This run's own abort flag (see `RunSlots`).
+    pub abort: &'a std::sync::atomic::AtomicBool,
 }
 
 pub async fn run_transcription(
@@ -66,7 +68,7 @@ pub async fn run_transcription(
                 .clone()
         });
 
-    let abort = services.state.transcription_abort.clone();
+    let abort = services.abort;
     if abort.load(std::sync::atomic::Ordering::SeqCst) {
         return TranscribeResult {
             ok: false,

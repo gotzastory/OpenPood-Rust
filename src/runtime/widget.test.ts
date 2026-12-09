@@ -105,6 +105,7 @@ describe('widget asynchronous transitions', () => {
     await vi.advanceTimersByTimeAsync(500);
     toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
     cancel(); toggle('dictate');
+    expect(api.cancelTranscription).toHaveBeenCalledWith(api.runTranscription.mock.calls[0][0]);
     expect(mocks.start).toHaveBeenCalledOnce();
     expect(pill.dataset.state).toBe('processing');
     finish(); cancelled(); await vi.advanceTimersByTimeAsync(0);

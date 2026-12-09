@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -33,6 +34,44 @@ impl WidgetState {
     }
 }
 
+/// One transcription at a time, and one abort flag per run request id.
+/// The widget sends run and cancel for the same id as two IPC calls that can
+/// arrive in either order, so whichever arrives first creates the flag.
+#[derive(Default)]
+pub struct RunSlots {
+    active: AtomicUsize,
+    aborts: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl RunSlots {
+    /// Takes the single run slot, or returns None while another run holds it.
+    pub fn begin(&self, request_id: &str) -> Option<Arc<AtomicBool>> {
+        self.active
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()?;
+        Some(self.aborts.lock().entry(request_id.to_owned()).or_default().clone())
+    }
+
+    pub fn end(&self, request_id: &str) {
+        self.aborts.lock().remove(request_id);
+        self.active.store(0, Ordering::SeqCst);
+    }
+
+    // shortcut: a cancel for a run that already ended, or never got sent, leaves
+    // one small entry until exit; prune if cancels ever become frequent.
+    pub fn cancel(&self, request_id: &str) {
+        self.aborts
+            .lock()
+            .entry(request_id.to_owned())
+            .or_default()
+            .store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.active.load(Ordering::SeqCst) > 0
+    }
+}
+
 pub struct AppState {
     pub app_handle: AppHandle,
     pub settings: Arc<SettingsStore>,
@@ -40,8 +79,7 @@ pub struct AppState {
     pub dictionary: Arc<DictionaryStore>,
     pub win_host: Arc<WinHost>,
     pub http: Client,
-    pub transcription_abort: Arc<AtomicBool>,
-    pub active_transcriptions: AtomicUsize,
+    pub runs: RunSlots,
     pub recording_state: Mutex<WidgetState>,
     pub hotkey_pending: AtomicBool,
     pub pending_foreground: Mutex<Option<ForegroundWindow>>,
@@ -62,26 +100,12 @@ impl AppState {
             dictionary,
             win_host,
             http: http_client(),
-            transcription_abort: Arc::new(AtomicBool::new(false)),
-            active_transcriptions: AtomicUsize::new(0),
+            runs: RunSlots::default(),
             recording_state: Mutex::new(WidgetState::Idle),
             hotkey_pending: AtomicBool::new(false),
             pending_foreground: Mutex::new(None),
             last_foreground: Mutex::new(None),
         }
-    }
-
-    pub fn begin_transcription(&self) {
-        self.transcription_abort.store(false, Ordering::SeqCst);
-        self.active_transcriptions.fetch_add(1, Ordering::SeqCst);
-    }
-
-    pub fn end_transcription(&self) {
-        self.active_transcriptions.fetch_sub(1, Ordering::SeqCst);
-    }
-
-    pub fn cancel_transcription(&self) {
-        self.transcription_abort.store(true, Ordering::SeqCst);
     }
 
     pub fn renderer_settings(&self) -> RendererSettings {
@@ -106,5 +130,40 @@ impl AppState {
 
     pub fn emit_cancel_recording(&self) {
         let _ = self.app_handle.emit("hotkey:cancel-recording", ());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_that_arrives_before_begin_still_aborts_the_run() {
+        let runs = RunSlots::default();
+        runs.cancel("a");
+        let abort = runs.begin("a").expect("slot free");
+        assert!(abort.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn cancel_during_a_run_aborts_only_that_run() {
+        let runs = RunSlots::default();
+        let a = runs.begin("a").unwrap();
+        runs.cancel("a");
+        assert!(a.load(Ordering::SeqCst));
+        runs.end("a");
+        let b = runs.begin("b").unwrap();
+        assert!(!b.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn second_run_is_refused_until_the_first_ends() {
+        let runs = RunSlots::default();
+        let _a = runs.begin("a").unwrap();
+        assert!(runs.begin("b").is_none());
+        assert!(runs.is_busy());
+        runs.end("a");
+        assert!(!runs.is_busy());
+        assert!(runs.begin("b").is_some());
     }
 }

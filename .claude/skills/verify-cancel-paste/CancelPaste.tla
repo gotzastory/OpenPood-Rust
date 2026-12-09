@@ -4,16 +4,18 @@
 \*   widget       src/runtime/widget.ts                    finishRecording, cancelRecording
 \*   run handler  src-tauri/src/commands/transcription.rs  run_transcription (busy check, begin, end)
 \*   cancel       src-tauri/src/commands/transcription.rs  cancel_transcription (set flag, wait idle)
-\*   flag/count   src-tauri/src/app_state.rs               begin_/end_/cancel_transcription
+\*   flag/count   src-tauri/src/app_state.rs               RunSlots::begin / end / cancel / is_busy
 \*   early check  src-tauri/src/pipeline/mod.rs            run_transcription: abort.load before STT
 \*   late check   src-tauri/src/windows_host/paste.rs      paste_at_cursor: abort.load before send_ctrl_v
 \* Tauri runs async commands concurrently on a multi-thread runtime, so every
 \* handler step below may interleave with any other.
 \*
-\* FixRunIds = FALSE models the code as it is.
-\* FixRunIds = TRUE models a candidate fix, NOT in the code: the widget tags
-\* run and cancel with one request id, the backend remembers cancelled ids
-\* and checks its own id, and busy check + begin are one atomic step.
+\* FixRunIds = TRUE models the code as it is: the widget tags run and cancel
+\* with one request id, RunSlots keeps one abort flag per id (created by
+\* whichever call arrives first), and RunSlots::begin does the busy check and
+\* begin as one compare_exchange.
+\* FixRunIds = FALSE models the code before that fix (one shared flag that
+\* begin_transcription cleared), kept so the check can be seen failing.
 \* LateCheckOn = FALSE removes the abort check before Ctrl+V (scratch break).
 EXTENDS Naturals, Sequences
 
@@ -27,7 +29,7 @@ VARIABLES
   wRun,        \* index of the run this processing pill waits on (0 = none yet)
   cancels,     \* cancel_transcription invocations: [pc, target]
   abort,       \* AppState.transcription_abort
-  cancelledIds,\* FixRunIds only: request ids the backend was told to cancel
+  cancelledIds,\* FixRunIds only: ids whose RunSlots abort flag is set
   active       \* AppState.active_transcriptions
 
 vars == <<wstate, stopPending, recordings, runs, wRun, cancels, abort, cancelledIds, active>>

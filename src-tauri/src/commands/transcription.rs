@@ -7,27 +7,25 @@ use crate::runtime::hotkeys::set_escape_cancel;
 use crate::storage::settings::is_eleven_labs;
 use crate::pipeline::llm::LlmError;
 
+/// The widget sends a `crypto.randomUUID()`; bound it so the abort map can't grow by huge keys.
+fn valid_request_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64
+}
+
 const ALLOWED_MIME: &[&str] = &["audio/webm", "audio/webm;codecs=opus", "audio/wav"];
 
 #[tauri::command(rename_all = "camelCase")]
 pub async fn run_transcription(
     state: State<'_, AppState>,
+    request_id: String,
     audio: Vec<u8>,
     mime_type: String,
     duration_ms: u64,
     mode: Option<RecordingMode>,
 ) -> Result<TranscribeResult, String> {
-    if state.active_transcriptions.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-        return Ok(TranscribeResult {
-            ok: false,
-            text: None,
-            error: Some("กำลังทำงาน กรุณารอสักครู่".into()),
-            pasted: None,
-        });
-    }
-
     let max_ms = u64::from(MAX_RECORDING_SEC) * 1000 + RECORDER_STOP_TIMEOUT_MS;
-    if !ALLOWED_MIME.contains(&mime_type.as_str())
+    if !valid_request_id(&request_id)
+        || !ALLOWED_MIME.contains(&mime_type.as_str())
         || duration_ms < MIN_RECORDING_MS
         || duration_ms > max_ms
         || audio.is_empty()
@@ -52,15 +50,23 @@ pub async fn run_transcription(
         });
     }
 
-    state.begin_transcription();
+    let Some(abort) = state.runs.begin(&request_id) else {
+        return Ok(TranscribeResult {
+            ok: false,
+            text: None,
+            error: Some("กำลังทำงาน กรุณารอสักครู่".into()),
+            pasted: None,
+        });
+    };
     let services = PipelineServices {
         state: &state,
         win_host: &state.win_host,
         http: &state.http,
+        abort: &abort,
     };
 
     let result = pipeline_run(services, audio, mime_type, duration_ms, mode).await;
-    state.end_transcription();
+    state.runs.end(&request_id);
 
     if !result.ok {
         if let Some(error) = &result.error {
@@ -73,10 +79,13 @@ pub async fn run_transcription(
     Ok(result)
 }
 
-#[tauri::command]
-pub async fn cancel_transcription(state: State<'_, AppState>) -> Result<(), String> {
-    state.cancel_transcription();
-    while state.active_transcriptions.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+#[tauri::command(rename_all = "camelCase")]
+pub async fn cancel_transcription(state: State<'_, AppState>, request_id: String) -> Result<(), String> {
+    if !valid_request_id(&request_id) {
+        return Ok(());
+    }
+    state.runs.cancel(&request_id);
+    while state.runs.is_busy() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     Ok(())
