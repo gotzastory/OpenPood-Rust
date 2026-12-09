@@ -97,8 +97,8 @@ Any break on `current.cfg` means one of two things: the code changed, or the mod
 | `EarlyCheck` | `src-tauri/src/pipeline/mod.rs` `run_transcription` (first `abort.load`) |
 | `LateCheck`, `Paste` | `src-tauri/src/windows_host/paste.rs` `paste_at_cursor` (`abort.load` before `send_ctrl_v`) |
 
-**Sync commit: `f501e8d`.** The model was last confirmed against this commit.
+**Sync commit: `0b5a186`.** The model was last confirmed against this commit.
 
-- Before you trust a result, run `git diff f501e8d -- src/runtime/widget.ts src-tauri/src/commands/transcription.rs src-tauri/src/app_state.rs src-tauri/src/pipeline/mod.rs src-tauri/src/windows_host/paste.rs`.
+- Before you trust a result, run `git diff 0b5a186 -- src/runtime/widget.ts src-tauri/src/commands/transcription.rs src-tauri/src/app_state.rs src-tauri/src/pipeline/mod.rs src-tauri/src/windows_host/paste.rs`.
 - If that diff touches any function in the table, re-read it and update the model.
 - Move the sync commit forward only after you confirm that the model matches the code at the new commit.
