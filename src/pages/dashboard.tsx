@@ -143,7 +143,7 @@ export function DashboardPage() {
         aria-label="เมนูหลัก"
       >
         {!collapsed && (
-          <div className="px-4 pt-3">
+          <div className="px-3 pt-3">
             <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
           </div>
         )}

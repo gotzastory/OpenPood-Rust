@@ -111,6 +111,7 @@ export function SettingsPage() {
   const micList = useMicDevices();
   const [loadingError, setLoadingError] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [message, setMessage] = useState<{
     text: string;
     kind: "idle" | "success" | "error";
@@ -185,6 +186,7 @@ export function SettingsPage() {
       });
       setForm(initialForm(next));
       setSavedForm(initialForm(next));
+      setShowApiKey(false);
       setProvider(detectProvider(next.apiBaseUrl));
       setMessage({ text: "บันทึกแล้ว", kind: "success" });
     } catch (error: unknown) {
@@ -247,30 +249,63 @@ export function SettingsPage() {
             <option value="custom">กำหนดเอง</option>
           </select>
           <label className={FIELD_LABEL} htmlFor="settings-api-key">API Key</label>
-          <input
-            id="settings-api-key"
-            className={FIELD_INPUT}
-            type="password"
-            value={form.apiKey}
-            onChange={(event) => update("apiKey", event.target.value)}
-            placeholder={
-              form.hasApiKey
-                ? "•••• บันทึกไว้แล้ว — พิมพ์ใหม่เพื่อเปลี่ยน"
-                : provider === "gemini"
-                  ? "AIza..."
-                  : sttOnly ? "ElevenLabs API key"
-                  : "sk-..."
-            }
-          />
+          {/* The saved key never comes back from the backend, so the show/hide
+              button appears only while the field holds a newly typed key. */}
+          <div className={`${FIELD_INPUT} settings-secret-field pr-1`}>
+            <input
+              id="settings-api-key"
+              className="grow"
+              type={showApiKey ? "text" : "password"}
+              value={form.apiKey}
+              autoComplete="off"
+              spellCheck={false}
+              aria-describedby="settings-api-key-hint"
+              onChange={(event) => {
+                update("apiKey", event.target.value);
+                if (!event.target.value) setShowApiKey(false);
+              }}
+              placeholder={
+                form.hasApiKey
+                  ? "•••• บันทึกไว้แล้ว — พิมพ์ใหม่เพื่อเปลี่ยน"
+                  : provider === "gemini"
+                    ? "AIza..."
+                    : sttOnly ? "ElevenLabs API key"
+                    : "sk-..."
+              }
+            />
+            {form.apiKey && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs btn-square"
+                aria-label={showApiKey ? "ซ่อน API Key" : "แสดง API Key"}
+                aria-pressed={showApiKey}
+                aria-controls="settings-api-key"
+                onClick={() => setShowApiKey((current) => !current)}
+              >
+                <Icon svg={showApiKey ? icons.eyeOff : icons.eye} />
+              </button>
+            )}
+          </div>
+          <p id="settings-api-key-hint" className="text-xs text-secondary">
+            คีย์ที่บันทึกไว้จะไม่ถูกส่งกลับมาแสดงในฟอร์ม
+          </p>
           <label className={FIELD_LABEL} htmlFor="settings-base-url">API Base URL</label>
+          {/* Read-only (not disabled) for a preset provider: it looks like a normal
+              field and can still be selected and copied; the hint says why it is locked. */}
           <input
             id="settings-base-url"
             className={FIELD_INPUT}
             type="text"
             value={form.apiBaseUrl}
-            disabled={provider !== "custom"}
+            readOnly={provider !== "custom"}
+            aria-describedby={provider !== "custom" ? "settings-base-url-hint" : undefined}
             onChange={(event) => update("apiBaseUrl", event.target.value)}
           />
+          {provider !== "custom" && (
+            <p id="settings-base-url-hint" className="text-xs text-secondary">
+              ล็อกตามผู้ให้บริการ · เลือก “กำหนดเอง” เพื่อแก้ไข
+            </p>
+          )}
           <label className={FIELD_LABEL} htmlFor="settings-model">Model</label>
           {provider === "custom" ? (
             <input

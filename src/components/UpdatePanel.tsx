@@ -49,7 +49,8 @@ export function UpdatePanel() {
           {status ? `เวอร์ชันปัจจุบัน ${status.currentVersion}${status.version ? ` → ${status.version}` : ''}` : 'กำลังโหลด…'}
         </p>
         <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm">
-          {status && (
+          {/* No dot for "disabled": it is a plain note, not a live status (Figma St3). */}
+          {status && status.phase !== 'disabled' && (
             <span
               className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : status.phase === 'checking' || status.phase === 'downloading' || status.phase === 'installing' ? 'status-info' : 'status-neutral'}`}
               aria-hidden="true"

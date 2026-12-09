@@ -22,7 +22,7 @@ const MODES: {
   },
   {
     name: "Translate",
-    desc: "พูดภาษาไหนก็ได้ → แปลเป็นภาษาที่ตั้งไว้ใน Settings อัตโนมัติ",
+    desc: "พูดภาษาไหนก็ได้ → แปลเป็นภาษาที่ตั้งไว้ใน Settings",
     icon: icons.languages,
     settingsKey: "translateHotkey",
   },
@@ -241,14 +241,14 @@ export function HomePage() {
               {recent.map((entry) => {
                 const copied = copiedId === entry.id;
                 return (
-                  <li key={entry.id} className="home-recent-row flex items-center gap-3 rounded-lg py-1 pr-1 pl-3">
+                  <li key={entry.id} className="home-recent-row flex h-11 items-center gap-3 rounded-lg py-0 pr-1 pl-3">
                     <time className="w-12 shrink-0 text-xs tabular-nums text-secondary" dateTime={new Date(entry.timestamp).toISOString()}>
                       {recentTimeLabel(entry.timestamp)}
                     </time>
                     <p className="min-w-0 flex-1 truncate text-sm" title={entry.text}>{entry.text || "(ว่าง)"}</p>
                     <button
                       type="button"
-                      className={`btn btn-ghost btn-sm btn-square ${copied ? "text-success" : ""}`}
+                      className={`btn btn-ghost btn-sm btn-square h-9 min-h-0 w-9 ${copied ? "text-success" : ""}`}
                       aria-label={copied ? "คัดลอกข้อความแล้ว" : "คัดลอกข้อความ"}
                       onClick={() => void copyEntry(entry)}
                     >

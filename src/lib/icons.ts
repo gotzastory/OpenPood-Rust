@@ -73,6 +73,12 @@ export const icons = {
     '<path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/>',
   ),
   x: icon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+  eye: icon(
+    '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  ),
+  eyeOff: icon(
+    '<path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M6.6 6.6A18.4 18.4 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 1 1-4.2-4.2"/><path d="m2 2 20 20"/>',
+  ),
   plus: icon('<path d="M12 5v14"/><path d="M5 12h14"/>'),
   logo: icon(
     '<circle cx="12" cy="12" r="10" fill="currentColor" stroke="none" opacity="0.12"/><rect x="7" y="10" width="2" height="4" rx="1"/><rect x="11" y="7" width="2" height="10" rx="1"/><rect x="15" y="9" width="2" height="6" rx="1"/>',
