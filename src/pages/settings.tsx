@@ -440,7 +440,7 @@ export function SettingsPage() {
             value={form.chatModel}
             disabled={sttOnly}
             onChange={(event) => update("chatModel", event.target.value)}
-            placeholder="google/gemini-3.5-flash-lite"
+            placeholder="anthropic/claude-haiku-5.5"
           />
         </fieldset>
 
