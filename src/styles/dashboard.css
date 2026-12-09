@@ -156,6 +156,68 @@
 @media (prefers-reduced-motion: reduce) {
   .dashboard-sidebar { transition: none; }
 }
+/* Credit card (Figma S2): ~72px, label + provider on top, bold 16px amount below.
+   !important beats daisyUI's menu-item padding/hover on the li's direct child. */
+.dashboard-sidebar .menu > li > .sidebar-credit-wrap {
+  display: block !important;
+  padding: 0 !important;
+  margin-bottom: 12px;
+  background: transparent !important;
+  box-shadow: none !important;
+  cursor: default;
+}
+.sidebar-credit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--color-base-300);
+  border-radius: 10px;
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+.sidebar-credit-card:hover {
+  border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
+}
+.sidebar-credit-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.sidebar-credit-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: color-mix(in oklab, var(--color-base-content) 65%, transparent);
+}
+.sidebar-credit-icon {
+  display: flex;
+  flex: none;
+}
+.sidebar-credit-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.sidebar-credit-provider {
+  margin-left: auto;
+  flex: none;
+  color: var(--color-accent-content);
+}
+.sidebar-credit-amount {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-credit-card { transition: none; }
+}
 .dashboard-shell tbody tr:hover,
 .dashboard-shell .list > .list-row:hover {
   background-color: color-mix(in oklab, var(--color-base-content) 3%, transparent);
