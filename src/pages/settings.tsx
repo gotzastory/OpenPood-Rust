@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { UpdatePanel } from '../components/UpdatePanel';
+import { HotkeyBadges, HotkeyModal } from "../components/HotkeyModal";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices } from "../lib/micDevices";
 import type { AppSettings } from "../types";
 import { ELEVENLABS_API_BASE, ELEVENLABS_STT_ONLY_MESSAGE, isElevenLabsProvider } from "../lib/elevenlabs";
@@ -76,6 +77,13 @@ const TRANSLATE_LANGUAGES: Record<string, string> = {
   vi: "เวียดนาม",
 };
 
+type ShortcutKey = "hotkey" | "translateHotkey";
+
+const SHORTCUTS: { key: ShortcutKey; name: string }[] = [
+  { key: "hotkey", name: "Dictate" },
+  { key: "translateHotkey", name: "Translate" },
+];
+
 function detectProvider(baseUrl: string): ProviderKey {
   if (isElevenLabsProvider({ apiBaseUrl: baseUrl })) return "elevenlabs";
   if (baseUrl === PROVIDER_PRESETS.openai.baseUrl) return "openai";
@@ -112,6 +120,9 @@ export function SettingsPage() {
   const [loadingError, setLoadingError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
+  // Hotkeys save on their own from the modal (like Home), outside the form's save bar.
+  const [hotkeys, setHotkeys] = useState<Pick<AppSettings, ShortcutKey> | null>(null);
+  const [editingShortcut, setEditingShortcut] = useState<(typeof SHORTCUTS)[number] | null>(null);
   const [message, setMessage] = useState<{
     text: string;
     kind: "idle" | "success" | "error";
@@ -124,6 +135,7 @@ export function SettingsPage() {
         if (!active) return;
         setForm(initialForm(settings));
         setSavedForm(initialForm(settings));
+        setHotkeys({ hotkey: settings.hotkey, translateHotkey: settings.translateHotkey });
         setProvider(detectProvider(settings.apiBaseUrl));
       })
       .catch((error: unknown) => {
@@ -162,6 +174,14 @@ export function SettingsPage() {
           }
         : current,
     );
+  };
+
+  // Only the hotkey is sent, so unsaved form edits are neither saved nor reset.
+  const saveShortcut = async (key: ShortcutKey, hotkey: string) => {
+    const next = await window.typeless.setSettings({ [key]: hotkey });
+    setHotkeys({ hotkey: next.hotkey, translateHotkey: next.translateHotkey });
+    setMessage({ text: "บันทึกคีย์ลัดแล้ว", kind: "success" });
+    window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
   };
 
   const save = async () => {
@@ -226,15 +246,19 @@ export function SettingsPage() {
       <header className="mb-5">
         <h1 className="text-3xl font-semibold tracking-tight">การตั้งค่า</h1>
         <p className="mt-1 text-sm text-secondary">
-          ตั้งค่าการถอดเสียง ผลลัพธ์ และอุปกรณ์ของ OpenPood
+          {/* Matches the Rust store: config.json in the app data folder, API key sealed with DPAPI (src-tauri/src/crypto.rs). */}
+          ค่าทั้งหมดเก็บเป็น JSON ในเครื่อง · API Key เข้ารหัสด้วย Windows DPAPI
         </p>
       </header>
 
       <div className="settings-columns">
-        {/* Left column: provider card + update card, so both columns end on one line. */}
+        {/* Figma Settings: left = provider + shortcuts, right = output + devices + update. */}
         <div className="settings-columns-main">
-        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title" aria-describedby="provider-subtitle">
           <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
+          <p id="provider-subtitle" className="settings-card-subtitle">
+            เลือก provider แล้วแอปจะเติม Base URL และ model ให้อัตโนมัติ
+          </p>
           <label className={FIELD_LABEL} htmlFor="settings-provider">ผู้ให้บริการ</label>
           <select
             id="settings-provider"
@@ -348,12 +372,41 @@ export function SettingsPage() {
             </div>
           )}
         </fieldset>
-        <UpdatePanel />
+
+        <section className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="shortcuts-title" aria-describedby="shortcuts-subtitle">
+          <h2 id="shortcuts-title" className="fieldset-legend text-base font-semibold">ปุ่มลัด</h2>
+          <p id="shortcuts-subtitle" className="settings-card-subtitle">
+            กดคีย์จริงเพื่อตั้งค่า ไม่ต้องจำรูปแบบคีย์ · มีผลทันทีที่บันทึกในหน้าต่างตั้งคีย์
+          </p>
+          <ul className="flex flex-col gap-3">
+            {SHORTCUTS.map((shortcut) => (
+              <li key={shortcut.key} className="settings-shortcut-row">
+                <span className="min-w-0 flex-1 text-sm font-medium">{shortcut.name}</span>
+                <span className="flex flex-wrap gap-1.5">
+                  {hotkeys ? <HotkeyBadges hotkey={hotkeys[shortcut.key]} /> : null}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm shrink-0 gap-2"
+                  disabled={!hotkeys}
+                  aria-label={`เปลี่ยนคีย์ลัด ${shortcut.name}`}
+                  onClick={() => setEditingShortcut(shortcut)}
+                >
+                  <Icon svg={icons.keyboard} />
+                  <span>เปลี่ยน</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
         </div>
 
         <div className="settings-columns-side">
-        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="output-title">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="output-title" aria-describedby="output-subtitle">
           <legend id="output-title" className="fieldset-legend text-base font-semibold">ผลลัพธ์และการแปล</legend>
+          <p id="output-subtitle" className="settings-card-subtitle">
+            AI polish และ Translate ใช้ chat model (ElevenLabs ใช้ได้เฉพาะ Dictate)
+          </p>
           <label className={FIELD_LABEL} htmlFor="settings-translate">แปลเป็นภาษา (โหมด Translate)</label>
           <select
             id="settings-translate"
@@ -368,13 +421,13 @@ export function SettingsPage() {
           </select>
           <Toggle
             label="ตัดคำติดปากอัตโนมัติ"
-            hint="อืม, เอ่อ, um, uh — ไม่ใช้ AI"
+            hint="ลบ เอ่อ อ่า อืม (และ um, uh) ออกจากข้อความ ไม่ใช้ AI"
             checked={form.stripFillersEnabled}
             onChange={(value) => update("stripFillersEnabled", value)}
           />
           <Toggle
             label="ปรับข้อความด้วย AI"
-            hint="ใส่วรรคตอนและปรับโทนตามแอปปลายทาง"
+            hint="เกลาประโยค Dictate ให้เรียบร้อยหลังถอดเสียง"
             checked={!sttOnly && form.aiPolishEnabled}
             disabled={sttOnly}
             onChange={(value) => update("aiPolishEnabled", value)}
@@ -391,8 +444,11 @@ export function SettingsPage() {
           />
         </fieldset>
 
-        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="device-title">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="device-title" aria-describedby="device-subtitle">
           <legend id="device-title" className="fieldset-legend text-base font-semibold">อุปกรณ์และระบบ</legend>
+          <p id="device-subtitle" className="settings-card-subtitle">
+            ไมโครโฟน การอัด และการเริ่มต้นพร้อม Windows
+          </p>
           <label className={FIELD_LABEL} htmlFor="settings-mic">ไมโครโฟน</label>
           <select
             id="settings-mic"
@@ -412,7 +468,7 @@ export function SettingsPage() {
             </div>
           )}
           <label className={FIELD_LABEL} htmlFor="settings-duration">
-            ระยะเวลาอัดสูงสุด <span className="badge badge-soft badge-sm ml-1">{form.maxDurationSec} วินาที</span>
+            ระยะเวลาอัดสูงสุด <span className="badge badge-sm accent-pill ml-1 tabular-nums">{form.maxDurationSec} วินาที</span>
           </label>
           <input
             id="settings-duration"
@@ -441,11 +497,11 @@ export function SettingsPage() {
           />
           <Toggle
             label="บันทึกประวัติการถอดเสียง"
-            hint="ข้อความถูกเข้ารหัสเก็บในเครื่องนี้ ปิดแล้วจะไม่เก็บข้อความใหม่ ประวัติเดิมล้างได้ที่หน้าประวัติ"
             checked={form.saveHistory}
             onChange={(value) => update("saveHistory", value)}
           />
         </fieldset>
+        <UpdatePanel />
         </div>
       </div>
 
@@ -472,6 +528,14 @@ export function SettingsPage() {
         </button>
       </div>
       <StatusToast text={message.text} kind={message.kind} raised />
+      {editingShortcut && hotkeys && (
+        <HotkeyModal
+          modeName={editingShortcut.name}
+          currentHotkey={hotkeys[editingShortcut.key]}
+          onClose={() => setEditingShortcut(null)}
+          onSave={(hotkey) => saveShortcut(editingShortcut.key, hotkey)}
+        />
+      )}
     </div>
   );
 }

@@ -57,7 +57,7 @@ describe("resolveInitialTheme", () => {
     expect(html).not.toContain("quitApp");
   });
 
-  it("renders the custom title bar with window buttons and the sidebar toggle", () => {
+  it("renders the custom title bar with window buttons and the app menu button", () => {
     vi.stubGlobal("location", { hash: "#/" });
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
@@ -66,9 +66,11 @@ describe("resolveInitialTheme", () => {
     expect(html).toContain('aria-label="ย่อหน้าต่าง"');
     expect(html).toContain('aria-label="ขยายหน้าต่าง"');
     expect(html).toContain('aria-label="ปิดหน้าต่าง (ซ่อนไปที่ถาดระบบ)"');
-    expect(html).toContain('aria-label="ยุบเมนูด้านข้าง"');
-    expect(html).toContain('aria-expanded="true"');
-    expect(html).toContain('aria-controls="dashboard-sidebar"');
+    // The hamburger opens the File/Edit/View/Go/Help menu (closed at first);
+    // the sidebar toggle moved to View inside it.
+    expect(html).toContain('aria-label="เมนูโปรแกรม"');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('data-collapsed="false"');
   });
 
@@ -78,7 +80,6 @@ describe("resolveInitialTheme", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
     const html = renderToStaticMarkup(createElement(DashboardPage));
     expect(html).toContain('data-collapsed="true"');
-    expect(html).toContain('aria-label="ขยายเมนูด้านข้าง"');
     expect(html).toContain('data-tip="หน้าหลัก"');
     expect(html).toContain('<span class="sr-only">หน้าหลัก</span>');
     expect(html).not.toContain("พูดให้เป็นข้อความ");

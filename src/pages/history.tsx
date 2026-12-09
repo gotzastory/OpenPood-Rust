@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { icons } from "../lib/icons";
 import type { HistoryEntry } from "../types";
@@ -7,6 +7,7 @@ import { StatusToast } from "../components/StatusToast";
 import { HistoryEntryCard } from "../components/HistoryEntryCard";
 import { RUNTIME } from '../lib/runtimeConfig';
 import { groupByDay } from "../lib/historyGroups";
+import { filterHistory, pageWindow } from "../lib/historyFilter";
 import { keycapLabel } from "../lib/hotkey";
 
 export function HistoryPage() {
@@ -19,9 +20,26 @@ export function HistoryPage() {
   const [page, setPage] = useState(0);
   const [hotkey, setHotkey] = useState("");
   const [saveHistory, setSaveHistory] = useState(true);
-  const pageCount = Math.max(1, Math.ceil((entries?.length ?? 0) / RUNTIME.historyPageSize));
-  const currentPage = Math.min(page, pageCount - 1);
-  const visibleEntries = entries?.slice(currentPage * RUNTIME.historyPageSize, (currentPage + 1) * RUNTIME.historyPageSize);
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const filtered = useMemo(() => filterHistory(entries ?? [], query), [entries, query]);
+  const { pageCount, currentPage, start, end } = pageWindow(filtered.length, page, RUNTIME.historyPageSize);
+  const visibleEntries = filtered.slice(start, end);
+  const searching = query.trim() !== "";
+
+  // Ctrl+F focuses the search box (Figma keycap hint), like a browser find.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
+        if (!searchRef.current) return;
+        event.preventDefault();
+        searchRef.current.focus();
+        searchRef.current.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   // Toasts dismiss themselves so they never linger over the page.
   useEffect(() => {
@@ -112,7 +130,6 @@ export function HistoryPage() {
           <p className="mt-1 text-sm text-secondary">
             {/* Matches the Rust store: MAX_HISTORY_ENTRIES = 500, text sealed with DPAPI (src-tauri/src/crypto.rs). */}
             เก็บสูงสุด 500 รายการ เข้ารหัสในเครื่องด้วย Windows DPAPI · ปิดการบันทึกได้ที่ Settings
-            {entries?.length ? <> · <span className="tabular-nums">{entries.length}</span> รายการ</> : null}
           </p>
         </div>
         <button
@@ -133,6 +150,40 @@ export function HistoryPage() {
       )}
 
       <StatusToast text={status} kind={status.includes("ไม่สำเร็จ") ? "error" : "success"} align="center" />
+
+      {!loadError && entries !== null && entries.length > 0 && (
+        <div className="mb-5 flex items-center gap-4" role="search">
+          <label className="input history-search min-w-0 flex-1">
+            <span className="flex text-secondary [&_svg]:h-4 [&_svg]:w-4" aria-hidden="true">
+              <Icon svg={icons.search} />
+            </span>
+            <input
+              ref={searchRef}
+              type="search"
+              className="grow"
+              value={query}
+              aria-label="ค้นหาประวัติ"
+              aria-keyshortcuts="Control+F"
+              placeholder="ค้นหาข้อความ คำ หรือโมเดล..."
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setPage(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query) {
+                  event.preventDefault();
+                  setQuery("");
+                  setPage(0);
+                }
+              }}
+            />
+            <kbd className="kbd kbd-sm" aria-hidden="true">Ctrl F</kbd>
+          </label>
+          <p aria-live="polite" className="shrink-0 text-xs tabular-nums text-secondary">
+            {searching ? `พบ ${filtered.length} จาก ${entries.length} รายการ` : `${entries.length} รายการ`}
+          </p>
+        </div>
+      )}
 
       {loadError ? (
         <div role="alert" className="alert alert-error alert-soft text-sm">
@@ -163,9 +214,24 @@ export function HistoryPage() {
             ข้อความที่ถอดเสียงจะแสดงที่นี่
           </p>
         </div>
+      ) : filtered.length === 0 ? (
+        <div className={EMPTY_STATE} role="status">
+          <p>ไม่พบรายการที่ตรงกับ “{query.trim()}”</p>
+          <button
+            type="button"
+            className={`${BTN} mt-3`}
+            onClick={() => {
+              setQuery("");
+              setPage(0);
+              searchRef.current?.focus();
+            }}
+          >
+            ล้างคำค้นหา
+          </button>
+        </div>
       ) : (
         <div className="flex flex-col gap-5">
-          {groupByDay(visibleEntries ?? []).map((group) => (
+          {groupByDay(visibleEntries).map((group) => (
             <section key={group.key} aria-label={group.label}>
               <h2 className="mb-2 text-xs font-medium text-secondary">{group.label}</h2>
               <ul className="flex flex-col gap-2.5">
@@ -173,6 +239,7 @@ export function HistoryPage() {
                   <HistoryEntryCard
                     key={entry.id}
                     entry={entry}
+                    dayLabel={group.label}
                     copied={copiedId === entry.id}
                     onCopy={() => void copyEntry(entry)}
                   />
@@ -184,21 +251,21 @@ export function HistoryPage() {
       )}
       {!loadError && pageCount > 1 && (
         // Sits right under the last card (in flow, not pinned to the window bottom).
-        <nav aria-label="หน้าประวัติ" className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-base-300 pt-4">
+        <nav aria-label="หน้าประวัติ" className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <p aria-live="polite" className="text-xs tabular-nums text-secondary">
-            หน้า {currentPage + 1} จาก {pageCount} · รายการ {currentPage * RUNTIME.historyPageSize + 1}–
-            {Math.min((currentPage + 1) * RUNTIME.historyPageSize, entries?.length ?? 0)} จาก {entries?.length ?? 0}
+            หน้า {currentPage + 1} จาก {pageCount}
           </p>
+          {/* Figma: outlined buttons, icon first on both ("< ก่อนหน้า", "> ถัดไป"). */}
           <div className="flex gap-2">
-            <button type="button" className={BTN} disabled={currentPage === 0}
+            <button type="button" className={`${BTN} quiet-outline-btn`} disabled={currentPage === 0}
               onClick={() => setPage(currentPage - 1)}>
               <Icon svg={icons.chevronLeft} />
               <span>ก่อนหน้า</span>
             </button>
-            <button type="button" className={BTN} disabled={currentPage + 1 >= pageCount}
+            <button type="button" className={`${BTN} quiet-outline-btn`} disabled={currentPage + 1 >= pageCount}
               onClick={() => setPage(currentPage + 1)}>
-              <span>ถัดไป</span>
               <Icon svg={icons.chevronRight} />
+              <span>ถัดไป</span>
             </button>
           </div>
         </nav>

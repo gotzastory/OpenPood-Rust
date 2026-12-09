@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { windowControls } from "../lib/windowControls";
+import type { AppMenuAction, AppMenuContext } from "../lib/appMenu";
+import { AppMenu } from "./AppMenu";
 import "../styles/titlebar.css";
 
 // Custom title bar (Figma Desktop, option A): 40px strip above the sidebar
@@ -8,7 +10,6 @@ import "../styles/titlebar.css";
 
 const SVG = 'xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" aria-hidden="true"';
 const ICONS = {
-  menu: `<svg ${SVG} width="16" height="16" viewBox="0 0 16 16" stroke-width="1.4" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>`,
   minimize: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><path d="M0 5h10"/></svg>`,
   maximize: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg>`,
   restore: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><rect x=".5" y="2.5" width="7" height="7" rx="1"/><path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/></svg>`,
@@ -16,15 +17,21 @@ const ICONS = {
 };
 
 interface TitleBarProps {
-  /** Omit on surfaces without a sidebar (onboarding). */
-  sidebar?: { collapsed: boolean; controls: string; onToggle: () => void };
+  /**
+   * The hamburger app menu (Figma "Menu open"). Omit on surfaces without it
+   * (onboarding). Window actions (File) are handled here; the rest go to onAction.
+   */
+  menu?: {
+    context: Omit<AppMenuContext, "editable" | "hasSelection" | "maximized">;
+    onAction: (action: AppMenuAction) => void;
+  };
 }
 
 function Glyph({ svg }: { svg: string }) {
   return <span className="titlebar-glyph" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
-export function TitleBar({ sidebar }: TitleBarProps) {
+export function TitleBar({ menu }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
   const [active, setActive] = useState(true);
 
@@ -57,20 +64,18 @@ export function TitleBar({ sidebar }: TitleBarProps) {
       data-active={active}
       aria-label="แถบชื่อหน้าต่าง"
     >
-      {sidebar && (
-        <button
-          type="button"
-          className="titlebar-btn titlebar-menu"
-          aria-label={sidebar.collapsed ? "ขยายเมนูด้านข้าง" : "ยุบเมนูด้านข้าง"}
-          title={sidebar.collapsed ? "ขยายเมนูด้านข้าง" : "ยุบเมนูด้านข้าง"}
-          aria-expanded={!sidebar.collapsed}
-          aria-controls={sidebar.controls}
-          onClick={sidebar.onToggle}
-        >
-          <Glyph svg={ICONS.menu} />
-        </button>
+      {menu && (
+        <AppMenu
+          context={{ ...menu.context, maximized }}
+          onAction={(action) => {
+            if (action === "minimize") windowControls.minimize();
+            else if (action === "toggleMaximize") windowControls.toggleMaximize();
+            else if (action === "hideToTray") windowControls.close();
+            else menu.onAction(action);
+          }}
+        />
       )}
-      <div className={`titlebar-brand${sidebar ? "" : " titlebar-brand-solo"}`}>
+      <div className={`titlebar-brand${menu ? "" : " titlebar-brand-solo"}`}>
         <img src="./brand/openpood-symbol.png" alt="" aria-hidden="true" width={16} height={16} />
         <span>OpenPood</span>
       </div>

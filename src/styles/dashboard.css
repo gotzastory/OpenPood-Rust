@@ -216,23 +216,17 @@
   .settings-columns {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    /* Both columns end on the same line: the last card of the shorter
-       column grows to fill it (no empty gap under the left column). */
-    align-items: stretch;
-  }
-  .settings-columns-main > :last-child,
-  .settings-columns-side > :last-child {
-    flex: 1 1 auto;
+    /* Figma Settings: each column keeps its natural height (left: provider +
+       shortcuts, right: output + devices + update), no stretched cards. */
+    align-items: start;
   }
 }
-/* The update card sits inside the left column; the column gap spaces it.
-   In the one-column layout it moves back to the end, after all settings. */
-.settings-columns-main > section.card {
+/* The update card ends the right column; the column gap spaces it.
+   In the one-column layout it stays last, after all settings. */
+.settings-columns-side > section.card {
   margin-top: 0;
 }
-/* daisyUI lets card-body paragraphs grow; keep the text packed at the top
-   when the card is stretched to the column height. */
-.settings-columns-main > section.card .card-body > p {
+.settings-columns-side > section.card .card-body > p {
   flex-grow: 0;
 }
 @container settings (max-width: 45.99rem) {
@@ -240,9 +234,35 @@
   .settings-columns-side {
     display: contents;
   }
-  .settings-columns-main > section.card {
+  .settings-columns-side > section.card {
     order: 1;
   }
+}
+/* Card subtitle under a fieldset legend (Figma: title + small grey line). */
+.dashboard-shell .settings-columns .settings-card-subtitle {
+  margin-top: -0.375rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--color-secondary);
+}
+/* Accent value pill (Figma slider "120 วินาที"): orange tint, accent-content text
+   (#c13a00 light / #ff9a6a dark) so the small text stays above 4.5:1. */
+.dashboard-shell .accent-pill {
+  border: 0;
+  background-color: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  color: var(--color-accent-content);
+}
+/* Shortcut rows (Figma Settings · ปุ่มลัด): boxed row, name, keycaps, "เปลี่ยน". */
+.settings-shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.75rem;
+  padding: 0.625rem 0.5rem 0.625rem 1rem;
+  border: 1px solid var(--color-base-300);
+  border-radius: 0.5rem;
 }
 .dashboard-shell .settings-columns fieldset.fieldset {
   display: flex;
@@ -298,19 +318,57 @@
   outline: none;
 }
 
-/* History "ล้างประวัติ" (Figma Hi1): outlined neutral button, 38px tall, 8px radius. */
-.dashboard-shell .history-clear-btn {
+/* History "ล้างประวัติ" (Figma Hi1) and the pager buttons: outlined neutral
+   buttons, 38px tall, 8px radius. */
+.dashboard-shell :is(.history-clear-btn, .quiet-outline-btn) {
   height: 38px;
   min-height: 38px;
-  min-width: 120px;
   padding-inline: 0.875rem;
   border: 1px solid var(--color-base-300);
   border-radius: 0.5rem;
   background-color: var(--color-base-100);
   box-shadow: none;
 }
-.dashboard-shell .history-clear-btn:not(:disabled):hover {
+.dashboard-shell .history-clear-btn {
+  min-width: 120px;
+}
+.dashboard-shell :is(.history-clear-btn, .quiet-outline-btn):not(:disabled):hover {
   background-color: color-mix(in oklab, var(--color-base-content) 4%, var(--color-base-100));
+}
+
+/* History search row (Figma Desktop 02): 42px field, search icon, "Ctrl F" keycap. */
+.dashboard-shell .history-search {
+  height: 42px;
+  min-height: 42px;
+  border-radius: 0.5rem;
+  background-color: var(--color-base-100);
+}
+.dashboard-shell .history-search > input {
+  min-width: 0;
+}
+.dashboard-shell .history-search > input:focus-visible {
+  outline: none;
+}
+/* The native clear "x" duplicates Esc and clashes with the keycap. */
+.dashboard-shell .history-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+/* History card time column: 120px in Figma; tighter on narrow windows. */
+.history-entry-time {
+  width: 120px;
+}
+@media (max-width: 879px) {
+  .history-entry-time {
+    width: 72px;
+  }
+}
+/* Copied state (Figma): accent pill "✓ คัดลอกแล้ว" in place of the copy icon. */
+.dashboard-shell .history-copied-pill {
+  border-radius: 0.5rem;
+  background-color: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  /* accent-content, not primary: #c13a00 keeps small text above 4.5:1 in light. */
+  color: var(--color-accent-content);
+  padding-inline: 0.75rem;
 }
 
 @layer components {

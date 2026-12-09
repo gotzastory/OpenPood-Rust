@@ -1,6 +1,6 @@
-// Sidebar width state for the custom title bar's menu button.
-// Wide windows: the button toggles a remembered choice (240px ↔ 64px rail).
-// Narrow windows: the sidebar starts as a rail; the button opens it until the
+// Sidebar width state for the title-bar menu's View → "ยุบ/ขยายแถบด้านข้าง".
+// Wide windows: the command toggles a remembered choice (240px ↔ 64px rail).
+// Narrow windows: the sidebar starts as a rail; the command opens it until the
 // window gets wide again, without changing the remembered choice.
 
 export const SIDEBAR_STORAGE_KEY = "openpood-sidebar-collapsed";
