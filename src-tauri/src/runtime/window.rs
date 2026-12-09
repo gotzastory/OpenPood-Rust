@@ -93,6 +93,11 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
         .title("OpenPood")
         .inner_size(1080.0, 720.0)
         .min_inner_size(760.0, 520.0)
+        // Custom title bar in the web UI (SPEC-custom-titlebar.md). The shadow
+        // keeps the Windows 11 frame: drop shadow, rounded corners and the
+        // resize border around an undecorated window.
+        .decorations(false)
+        .shadow(true)
         .build()
         .map_err(|_| "เปิดแอปไม่สำเร็จ".to_string())?;
     // Onboarding mic test and Settings mic list run in this window (Issue #2).

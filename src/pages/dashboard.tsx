@@ -1,7 +1,17 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useState } from "react";
 import { DashboardNavItem } from "../components/DashboardNavItem";
+import { TitleBar } from "../components/TitleBar";
 import { UsageNavItem } from "../components/UsageNavItem";
 import { icons } from "../lib/icons";
+import {
+  isNarrowWindow,
+  isSidebarCollapsed,
+  readSidebarCollapsed,
+  SIDEBAR_NARROW_QUERY,
+  toggleSidebar,
+  writeSidebarCollapsed,
+  type SidebarState,
+} from "../lib/sidebar";
 import { resolveInitialTheme, THEME_STORAGE_KEY, type Theme } from "../lib/theme";
 import { DictionaryPage } from "./dictionary";
 import { HistoryPage } from "./history";
@@ -18,6 +28,8 @@ const NAV_ITEMS: { route: Route; label: string; icon: string }[] = [
 ];
 
 export { resolveInitialTheme };
+
+const SIDEBAR_ID = "dashboard-sidebar";
 
 export function routeFromHash(hash: string): Route {
   const route = hash.replace(/^#/, "") || "/";
@@ -68,54 +80,96 @@ export function DashboardPage() {
     }
   }, [theme]);
 
+  const [sidebar, setSidebar] = useState<SidebarState>(() => ({
+    stored: readSidebarCollapsed(),
+    narrow: isNarrowWindow(),
+    narrowOpen: false,
+  }));
+  const collapsed = isSidebarCollapsed(sidebar);
+
+  useEffect(() => {
+    const query = window.matchMedia?.(SIDEBAR_NARROW_QUERY);
+    if (!query) return;
+    // Crossing the width threshold resets a temporary "open" from the menu button.
+    // The main window starts hidden, so its width can change before this effect runs
+    // or while media-query events are not delivered: also re-check on resize and on mount.
+    const sync = () =>
+      setSidebar((current) =>
+        current.narrow === query.matches ? current : { ...current, narrow: query.matches, narrowOpen: false },
+      );
+    query.addEventListener("change", sync);
+    window.addEventListener("resize", sync);
+    sync();
+    return () => {
+      query.removeEventListener("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  const onToggleSidebar = () => {
+    setSidebar((current) => {
+      const next = toggleSidebar(current);
+      if (next.stored !== current.stored) writeSidebarCollapsed(next.stored);
+      return next;
+    });
+  };
+  const expandSidebar = () => {
+    if (collapsed) onToggleSidebar();
+  };
+
+  const navItem = (label: string, icon: string, active: boolean, onSelect: () => void, pressed?: boolean) => (
+    <li className={collapsed ? "tooltip tooltip-right" : undefined} data-tip={collapsed ? label : undefined}>
+      <DashboardNavItem
+        label={label}
+        icon={icon}
+        active={active}
+        pressed={pressed}
+        collapsed={collapsed}
+        onSelect={onSelect}
+      />
+    </li>
+  );
+
   return (
-    <div className="dashboard-shell flex h-screen bg-base-200 text-base-content">
-      {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead. */}
+    <div className="dashboard-shell flex h-screen flex-col bg-base-200 text-base-content">
+      <TitleBar sidebar={{ collapsed, controls: SIDEBAR_ID, onToggle: onToggleSidebar }} />
+      <div className="flex min-h-0 flex-1">
+      {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead.
+          The logo lives in the title bar; the menu button there folds this to a 64px rail. */}
       <aside
-        className="dashboard-sidebar flex w-60 shrink-0 flex-col border-r border-base-300 bg-base-200"
+        id={SIDEBAR_ID}
+        className={`dashboard-sidebar flex shrink-0 flex-col border-r border-base-300 bg-base-200 ${collapsed ? "w-16" : "w-60"}`}
+        data-collapsed={collapsed}
         aria-label="เมนูหลัก"
       >
-        <div className="px-4 pt-5 pb-4">
-          <span className="brand-logo max-w-full" role="img" aria-label="OpenPood" />
-          <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
-        </div>
-        <ul className="menu menu-vertical w-full flex-1 gap-1 px-3" aria-label="หน้าหลัก">
+        {!collapsed && (
+          <div className="px-4 pt-3">
+            <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
+          </div>
+        )}
+        <ul className={`menu menu-vertical w-full flex-1 gap-1 px-3${collapsed ? " pt-3" : ""}`} aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
-            <li key={item.route}>
-              <DashboardNavItem
-                label={item.label}
-                icon={item.icon}
-                active={item.route === navigation.route}
-                onSelect={() => {
-                  location.hash = item.route;
-                }}
-              />
-            </li>
+            <Fragment key={item.route}>
+              {navItem(item.label, item.icon, item.route === navigation.route, () => {
+                location.hash = item.route;
+              })}
+            </Fragment>
           ))}
         </ul>
         <ul className="menu menu-vertical mt-auto w-full gap-1 px-3 py-3" aria-label="เครื่องมือ">
-          <UsageNavItem key={navigation.refreshKey} />
-          <li>
-            <DashboardNavItem
-              label="ธีมมืด"
-              icon={theme === "light" ? icons.moon : icons.sun}
-              active={false}
-              pressed={theme === "dark"}
-              onSelect={() => {
-                setTheme((current) => (current === "light" ? "dark" : "light"));
-              }}
-            />
-          </li>
-          <li>
-            <DashboardNavItem
-              label="การตั้งค่า"
-              icon={icons.settings}
-              active={navigation.route === "/settings"}
-              onSelect={() => {
-                location.hash = "/settings";
-              }}
-            />
-          </li>
+          <UsageNavItem key={navigation.refreshKey} collapsed={collapsed} onExpandSidebar={expandSidebar} />
+          {navItem(
+            "ธีมมืด",
+            theme === "light" ? icons.moon : icons.sun,
+            false,
+            () => {
+              setTheme((current) => (current === "light" ? "dark" : "light"));
+            },
+            theme === "dark",
+          )}
+          {navItem("การตั้งค่า", icons.settings, navigation.route === "/settings", () => {
+            location.hash = "/settings";
+          })}
           {/* PR #6 appends DashboardNavItem label="ออกจากโปรแกรม" here.
               The slot stays in the footer menu and takes no height until that item exists. */}
           <li id="sidebar-quit-slot" data-slot="quit" hidden />
@@ -136,6 +190,7 @@ export function DashboardPage() {
           <SettingsPage key={navigation.refreshKey} />
         )}
       </main>
+      </div>
     </div>
   );
 }

@@ -1,0 +1,103 @@
+import { useEffect, useState } from "react";
+import { windowControls } from "../lib/windowControls";
+import "../styles/titlebar.css";
+
+// Custom title bar (Figma Desktop, option A): 40px strip above the sidebar
+// and the content. The strip itself drags the window ("deep" = any
+// non-interactive child too); double-click on it maximizes / restores.
+
+const SVG = 'xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" aria-hidden="true"';
+const ICONS = {
+  menu: `<svg ${SVG} width="16" height="16" viewBox="0 0 16 16" stroke-width="1.4" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>`,
+  minimize: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><path d="M0 5h10"/></svg>`,
+  maximize: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg>`,
+  restore: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><rect x=".5" y="2.5" width="7" height="7" rx="1"/><path d="M2.5 2.5v-1a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"/></svg>`,
+  close: `<svg ${SVG} width="10" height="10" viewBox="0 0 10 10" stroke-width="1"><path d="M0 0l10 10M10 0L0 10"/></svg>`,
+};
+
+interface TitleBarProps {
+  /** Omit on surfaces without a sidebar (onboarding). */
+  sidebar?: { collapsed: boolean; controls: string; onToggle: () => void };
+}
+
+function Glyph({ svg }: { svg: string }) {
+  return <span className="titlebar-glyph" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+export function TitleBar({ sidebar }: TitleBarProps) {
+  const [maximized, setMaximized] = useState(false);
+  const [active, setActive] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    const syncMaximized = () => {
+      void windowControls.isMaximized().then((value) => {
+        if (alive) setMaximized(value);
+      });
+    };
+    const onFocus = () => setActive(true);
+    const onBlur = () => setActive(false);
+    syncMaximized();
+    setActive(document.hasFocus());
+    window.addEventListener("resize", syncMaximized);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      alive = false;
+      window.removeEventListener("resize", syncMaximized);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  return (
+    <header
+      className="titlebar"
+      data-tauri-drag-region="deep"
+      data-active={active}
+      aria-label="แถบชื่อหน้าต่าง"
+    >
+      {sidebar && (
+        <button
+          type="button"
+          className="titlebar-btn titlebar-menu"
+          aria-label={sidebar.collapsed ? "ขยายเมนูด้านข้าง" : "ยุบเมนูด้านข้าง"}
+          title={sidebar.collapsed ? "ขยายเมนูด้านข้าง" : "ยุบเมนูด้านข้าง"}
+          aria-expanded={!sidebar.collapsed}
+          aria-controls={sidebar.controls}
+          onClick={sidebar.onToggle}
+        >
+          <Glyph svg={ICONS.menu} />
+        </button>
+      )}
+      <div className={`titlebar-brand${sidebar ? "" : " titlebar-brand-solo"}`}>
+        <img src="./brand/openpood-symbol.png" alt="" aria-hidden="true" width={16} height={16} />
+        <span>OpenPood</span>
+      </div>
+      <div className="titlebar-drag" />
+      <div className="titlebar-controls">
+        <button type="button" className="titlebar-btn titlebar-ctl" aria-label="ย่อหน้าต่าง" title="ย่อ" onClick={windowControls.minimize}>
+          <Glyph svg={ICONS.minimize} />
+        </button>
+        <button
+          type="button"
+          className="titlebar-btn titlebar-ctl"
+          aria-label={maximized ? "คืนขนาดหน้าต่าง" : "ขยายหน้าต่าง"}
+          title={maximized ? "คืนขนาด" : "ขยาย"}
+          onClick={windowControls.toggleMaximize}
+        >
+          <Glyph svg={maximized ? ICONS.restore : ICONS.maximize} />
+        </button>
+        <button
+          type="button"
+          className="titlebar-btn titlebar-ctl titlebar-close"
+          aria-label="ปิดหน้าต่าง (ซ่อนไปที่ถาดระบบ)"
+          title="ปิด"
+          onClick={windowControls.close}
+        >
+          <Glyph svg={ICONS.close} />
+        </button>
+      </div>
+    </header>
+  );
+}
