@@ -153,14 +153,14 @@ export function DashboardPage() {
       />
       <div className="flex min-h-0 flex-1">
       {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead.
-          The logo lives in the title bar; View → "ยุบแถบด้านข้าง" in its menu folds this to a 64px rail. */}
+          The logo lives in the title bar; View → "ยุบแถบด้านข้าง" in its menu folds this to a 72px rail. */}
       <aside
         id={SIDEBAR_ID}
-        className={`dashboard-sidebar flex shrink-0 flex-col border-r border-base-300 bg-base-200 ${collapsed ? "w-16" : "w-60"}`}
+        className={`dashboard-sidebar flex shrink-0 flex-col border-r border-base-300 bg-base-200 ${collapsed ? "w-18" : "w-60"}`}
         data-collapsed={collapsed}
         aria-label="เมนูหลัก"
       >
-        <ul className={`menu menu-vertical w-full flex-1 gap-1 px-3${collapsed ? " pt-3" : ""}`} aria-label="หน้าหลัก">
+        <ul className="menu menu-vertical w-full flex-1 gap-1 px-3 pt-3" aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
             <Fragment key={item.route}>
               {navItem(item.label, item.icon, item.route === navigation.route, () => {

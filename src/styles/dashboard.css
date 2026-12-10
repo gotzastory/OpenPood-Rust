@@ -130,22 +130,10 @@
   line-height: 1.7;
   overflow: visible;
 }
-/* Sidebar rail (64px, title-bar menu button or narrow window): icons only, centred;
-   labels stay in the DOM as sr-only text and show as tooltips. */
+/* Sidebar rail (72px, title-bar button or narrow window): icons only, at the same x/y as
+   the open sidebar so toggling never shifts them; labels stay as sr-only text and tooltips. */
 .dashboard-sidebar {
   transition: width 150ms ease;
-}
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button,
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button:hover,
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button:active,
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button.menu-active,
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button:focus,
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button:focus-visible {
-  justify-content: center;
-  padding: 0 !important;
-}
-.dashboard-sidebar[data-collapsed="true"] .menu > li > button.menu-active::before {
-  left: 2px;
 }
 .dashboard-sidebar .menu > li.tooltip {
   display: block;
