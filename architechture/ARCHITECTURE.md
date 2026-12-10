@@ -47,7 +47,7 @@ Living map for agents: how OpenPood is structured, where work lands, and which b
    │                                    ├─► [STT provider HTTP]  (OpenRouter / OpenAI / Gemini / ElevenLabs / custom)
    │                                    ├─► [LLM HTTP]           (polish / translate; not ElevenLabs)
    │                                    ├─► [DPAPI + JSON files] (settings, history, dictionary)
-   │                                    └─► [WinHost PowerShell] (clipboard + paste into foreground HWND)
+   │                                    └─► [Win32 via windows crate] (clipboard + paste into foreground HWND)
    │
 [Main WebView] ──typeless──► same Rust core (dashboard CRUD, settings, open window)
    │
@@ -96,9 +96,9 @@ Architectural boundaries:
 
 **Name:** `windows_host/`
 
-**Description:** Resolves foreground window and performs paste through a PowerShell Win32 host so text lands at the user’s cursor outside the app.
+**Description:** Resolves foreground window and performs paste with direct Win32 calls so text lands at the user’s cursor outside the app.
 
-**Technologies:** PowerShell + Win32; warmed on `AppState` startup.
+**Technologies:** Win32 via the `windows` crate (see ADR 0006).
 
 ## 4. Data Stores
 

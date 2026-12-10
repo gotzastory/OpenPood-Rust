@@ -11,6 +11,7 @@ Decisions we made while building OpenPood. One file per decision — add a new n
 | [0003](0003-dpapi-api-key.md) | API keys with DPAPI (not Stronghold) | Accepted |
 | [0004](0004-omit-cdylib.md) | Omit `cdylib` crate type | Accepted |
 | [0005](0005-updater-deferred.md) | Auto-updater deferred | Accepted (deferred) |
+| [0006](0006-native-win32-host.md) | Call Win32 directly for paste (no PowerShell host) | Accepted |
 
 ## When to add one
 

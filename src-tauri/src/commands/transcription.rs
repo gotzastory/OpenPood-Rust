@@ -60,7 +60,6 @@ pub async fn run_transcription(
     };
     let services = PipelineServices {
         state: &state,
-        win_host: &state.win_host,
         http: &state.http,
         abort: &abort,
     };

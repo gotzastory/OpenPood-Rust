@@ -24,7 +24,7 @@ tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls", "stream"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
@@ -39,6 +39,10 @@ windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security_Cryptography",
   "Win32_System_Memory",
+  "Win32_System_DataExchange",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 # Same versions tauri/wry use; WebView2 microphone permission (Issue #2).
 webview2-com = "0.39"

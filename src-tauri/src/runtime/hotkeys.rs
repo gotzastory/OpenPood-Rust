@@ -101,15 +101,8 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
 
     if starting {
         // Capture FG before the widget/recording UI can race the target app.
-        let host = state.win_host.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let window = tauri::async_runtime::block_on(capture_foreground(&host));
-            let _ = tx.send(window);
-        });
         // Always overwrite: a missed capture must not reuse the previous run's window.
-        *state.pending_foreground.lock() =
-            rx.recv_timeout(std::time::Duration::from_millis(2_000)).ok().flatten();
+        *state.pending_foreground.lock() = capture_foreground();
         let _ = set_escape_cancel(&app, true);
     }
 
