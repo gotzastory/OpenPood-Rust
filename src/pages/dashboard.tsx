@@ -160,11 +160,6 @@ export function DashboardPage() {
         data-collapsed={collapsed}
         aria-label="เมนูหลัก"
       >
-        {!collapsed && (
-          <div className="px-3 pt-3">
-            <p className="sidebar-tagline text-secondary">พูดให้เป็นข้อความ</p>
-          </div>
-        )}
         <ul className={`menu menu-vertical w-full flex-1 gap-1 px-3${collapsed ? " pt-3" : ""}`} aria-label="หน้าหลัก">
           {NAV_ITEMS.map((item) => (
             <Fragment key={item.route}>
