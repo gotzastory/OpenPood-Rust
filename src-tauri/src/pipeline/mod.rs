@@ -9,7 +9,6 @@ pub mod translate;
 use serde::{Deserialize, Serialize};
 
 use crate::storage::settings::is_eleven_labs;
-use crate::windows_host::WinHost;
 use crate::AppState;
 
 use self::fillers::{normalize_thai_spacing, strip_fillers};
@@ -38,7 +37,6 @@ pub struct TranscribeResult {
 
 pub struct PipelineServices<'a> {
     pub state: &'a AppState,
-    pub win_host: &'a WinHost,
     pub http: &'a reqwest::Client,
     /// This run's own abort flag (see `RunSlots`).
     pub abort: &'a std::sync::atomic::AtomicBool,
@@ -106,7 +104,6 @@ pub async fn run_transcription(
     }
 
     let paste_result = crate::windows_host::paste::paste_at_cursor(
-        services.win_host,
         &text,
         target.as_ref(),
         &abort,

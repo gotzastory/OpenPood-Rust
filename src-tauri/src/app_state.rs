@@ -10,7 +10,7 @@ use crate::pipeline::provider::http_client;
 use crate::storage::dictionary::DictionaryStore;
 use crate::storage::history::HistoryStore;
 use crate::storage::settings::{RendererSettings, SettingsStore};
-use crate::windows_host::{ForegroundWindow, WinHost};
+use crate::windows_host::ForegroundWindow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WidgetState {
@@ -77,7 +77,6 @@ pub struct AppState {
     pub settings: Arc<SettingsStore>,
     pub history: Arc<HistoryStore>,
     pub dictionary: Arc<DictionaryStore>,
-    pub win_host: Arc<WinHost>,
     pub http: Client,
     pub runs: RunSlots,
     pub recording_state: Mutex<WidgetState>,
@@ -90,14 +89,11 @@ impl AppState {
         let settings = Arc::new(SettingsStore::load());
         let history = Arc::new(HistoryStore::load());
         let dictionary = Arc::new(DictionaryStore::load());
-        let win_host = Arc::new(WinHost::new());
-        win_host.warm();
         Self {
             app_handle,
             settings,
             history,
             dictionary,
-            win_host,
             http: http_client(),
             runs: RunSlots::default(),
             recording_state: Mutex::new(WidgetState::Idle),

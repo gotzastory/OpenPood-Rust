@@ -3,8 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use super::ForegroundWindow;
-use super::{check_abort, known_foreground, WinHost};
+use super::{check_abort, clipboard_state, known_foreground, send_ctrl_v, ForegroundWindow};
 use crate::runtime::CLIPBOARD_SETTLE_MS;
 
 #[derive(Debug, Clone)]
@@ -14,7 +13,6 @@ pub struct PasteResult {
 }
 
 pub async fn paste_at_cursor(
-    host: &WinHost,
     text: &str,
     target: Option<&ForegroundWindow>,
     abort: &AtomicBool,
@@ -38,7 +36,7 @@ pub async fn paste_at_cursor(
         }
     };
 
-    let before = match host.get_clipboard_state().await {
+    let before = match clipboard_state() {
         Ok(state) => state,
         Err(_) => {
             let _ = app.clipboard().write_text(text);
@@ -61,7 +59,7 @@ pub async fn paste_at_cursor(
     let can_restore = !before.has_unsupported
         && !(before.has_formats && previous_text.is_empty());
 
-    let after = match host.get_clipboard_state().await {
+    let after = match clipboard_state() {
         Ok(state) => state,
         Err(_) => {
             let _ = app.clipboard().write_text(text);
@@ -86,7 +84,7 @@ pub async fn paste_at_cursor(
         };
     }
 
-    let written = match host.get_clipboard_state().await {
+    let written = match clipboard_state() {
         Ok(state) => state,
         Err(_) => {
             return PasteResult {
@@ -109,7 +107,7 @@ pub async fn paste_at_cursor(
     tokio::time::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS)).await;
     if abort.load(Ordering::SeqCst) {
         if can_restore {
-            let _ = restore_clipboard(host, &app, &previous_text, text, &written.sequence).await;
+            let _ = restore_clipboard(&app, &previous_text, text, written.sequence);
         }
         return PasteResult {
             pasted: false,
@@ -117,13 +115,10 @@ pub async fn paste_at_cursor(
         };
     }
 
-    match host
-        .send_ctrl_v(&target.hwnd, &written.sequence)
-        .await
-    {
+    match send_ctrl_v(target.hwnd, written.sequence) {
         Ok(reply) if reply == "clipboard-changed" => {
             if can_restore {
-                let _ = restore_clipboard(host, &app, &previous_text, text, &written.sequence).await;
+                let _ = restore_clipboard(&app, &previous_text, text, written.sequence);
             }
             return PasteResult {
                 pasted: false,
@@ -155,14 +150,13 @@ pub async fn paste_at_cursor(
     }
 }
 
-async fn restore_clipboard(
-    host: &WinHost,
+fn restore_clipboard(
     app: &AppHandle,
     previous: &str,
     owned_text: &str,
-    owned_sequence: &str,
+    owned_sequence: u32,
 ) -> Result<(), ()> {
-    let current = host.get_clipboard_state().await.map_err(|_| ())?;
+    let current = clipboard_state().map_err(|_| ())?;
     if current.sequence == owned_sequence
         && app.clipboard().read_text().ok().as_deref() == Some(owned_text)
     {

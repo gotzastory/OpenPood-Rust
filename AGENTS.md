@@ -21,7 +21,7 @@ Out of scope until asked: auto-updater (frontend stubs in `src/lib/typeless.ts` 
 | `src-tauri/src/pipeline/` | STT → fillers → polish/translate → paste |
 | `src-tauri/src/runtime/` | Hotkeys, windows, autostart |
 | `src-tauri/src/storage/` | Settings, history, dictionary persistence |
-| `src-tauri/src/windows_host/` | PowerShell Win32 paste |
+| `src-tauri/src/windows_host/` | Win32 paste (direct calls, ADR 0006) |
 | `src-tauri/src/crypto.rs` | DPAPI encrypt/decrypt for API keys |
 | `src-tauri/capabilities/default.json` | Capability ACL — new plugin APIs need a permission here |
 | `.agents/skills/` | Canonical Tauri (+ OpenSpec) skills for this repo |

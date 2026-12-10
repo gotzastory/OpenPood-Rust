@@ -1,481 +1,58 @@
+//! Win32 foreground window, clipboard probe and Ctrl+V, called directly (see ADR 0006).
 pub mod paste;
 
-use std::collections::HashMap;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
-use tokio::sync::Mutex;
-use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
-use tokio::time::{timeout, Duration as TokioDuration};
-
-const REQUEST_TIMEOUT_MS: u64 = 5_000;
-const READY_TIMEOUT_MS: u64 = 15_000;
-/// Win32 process creation flag; see `spawn_host`.
-#[cfg(windows)]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-pub const HOST_SCRIPT: &str = r#"
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -TypeDefinition @"
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public static class OpenPoodNative {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
-  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-  [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
-  [DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);
-  [DllImport("user32.dll", SetLastError=true)] static extern bool OpenClipboard(IntPtr owner);
-  [DllImport("user32.dll")] static extern bool CloseClipboard();
-  [DllImport("user32.dll", SetLastError=true)] static extern uint EnumClipboardFormats(uint format);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClipboardFormatName(uint format, StringBuilder name, int size);
-  [DllImport("kernel32.dll")] static extern void SetLastError(uint error);
-  [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint format);
-  [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr handle);
-  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr handle);
-  [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr handle);
-  static bool HintAllows(uint format) {
-    IntPtr handle = GetClipboardData(format);
-    if (handle == IntPtr.Zero) return false;
-    IntPtr data = GlobalLock(handle);
-    if (data == IntPtr.Zero) return false;
-    try { return GlobalSize(handle).ToUInt64() >= 4 && Marshal.ReadInt32(data) != 0; } finally { GlobalUnlock(handle); }
-  }
-  public static int ClipboardFlags() {
-    if (!OpenClipboard(IntPtr.Zero)) throw new InvalidOperationException("clipboard unavailable");
-    try {
-      int flags = 0;
-      uint format = 0;
-      while (true) {
-        SetLastError(0);
-        format = EnumClipboardFormats(format);
-        if (format == 0) {
-          if (Marshal.GetLastWin32Error() != 0) throw new InvalidOperationException("clipboard enumeration failed");
-          return flags;
-        }
-        flags |= 4;
-        if (format == 15) flags |= 1;
-        if (format == 1 || format == 2 || format == 7 || format == 8 || format == 9 || format == 13 || format == 16 || format == 17) continue;
-        var name = new StringBuilder(256);
-        GetClipboardFormatName(format, name, name.Capacity);
-        string value = name.ToString();
-        if (value == "HTML Format" || value == "Rich Text Format" || value == "PNG" || value == "JFIF") continue;
-        if (value == "Chromium internal source URL" || value == "Chromium internal source RFH token") continue;
-        if (value == "DataObject" || value == "Ole Private Data") continue;
-        if ((value == "CanIncludeInClipboardHistory" || value == "CanUploadToCloudClipboard") && HintAllows(format)) continue;
-        flags |= 2;
-      }
-    } finally { CloseClipboard(); }
-  }
-  [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort vk; public ushort scan; public uint flags; public uint time; public UIntPtr extra; }
-  [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int x; public int y; public uint data; public uint flags; public uint time; public UIntPtr extra; }
-  [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT keyboard; [FieldOffset(0)] public MOUSEINPUT mouse; }
-  [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION data; }
-  [DllImport("user32.dll", SetLastError=true)] public static extern uint SendInput(uint count, INPUT[] inputs, int size);
-  const ushort VK_CONTROL = 0x11;
-  const ushort VK_V = 0x56;
-  const uint KEYEVENTF_KEYUP = 0x0002;
-  public static void CtrlV() {
-    INPUT[] inputs = new INPUT[4];
-    ushort[] keys = new ushort[] { VK_CONTROL, VK_V, VK_V, VK_CONTROL };
-    for (int i = 0; i < inputs.Length; i++) {
-      inputs[i].type = 1;
-      inputs[i].data.keyboard.vk = keys[i];
-      inputs[i].data.keyboard.flags = i < 2 ? 0 : KEYEVENTF_KEYUP;
-    }
-    if (SendInput(4, inputs, Marshal.SizeOf(typeof(INPUT))) != 4) {
-      SendInput(2, new INPUT[] { inputs[2], inputs[3] }, Marshal.SizeOf(typeof(INPUT)));
-      throw new InvalidOperationException("input injection blocked");
-    }
-  }
-  // Windows blocks bare SetForegroundWindow from a background host — attach input queues first.
-  public static bool RestoreForeground(IntPtr target) {
-    if (target == IntPtr.Zero || !IsWindow(target)) return false;
-    if (GetForegroundWindow() == target) return true;
-    if (IsIconic(target)) ShowWindow(target, 9);
-    IntPtr fg = GetForegroundWindow();
-    uint thisThread = GetCurrentThreadId();
-    uint unused = 0;
-    uint targetThread = GetWindowThreadProcessId(target, out unused);
-    uint fgThread = 0;
-    if (fg != IntPtr.Zero) fgThread = GetWindowThreadProcessId(fg, out unused);
-    bool attachedTarget = false;
-    bool attachedFg = false;
-    if (targetThread != 0 && targetThread != thisThread) attachedTarget = AttachThreadInput(thisThread, targetThread, true);
-    if (fgThread != 0 && fgThread != thisThread && fgThread != targetThread) attachedFg = AttachThreadInput(thisThread, fgThread, true);
-    BringWindowToTop(target);
-    bool ok = SetForegroundWindow(target);
-    if (attachedFg) AttachThreadInput(thisThread, fgThread, false);
-    if (attachedTarget) AttachThreadInput(thisThread, targetThread, false);
-    return ok && GetForegroundWindow() == target;
-  }
-}
-"@
-$out = [Console]::Out
-$out.WriteLine("ready")
-$out.Flush()
-while ($true) {
-  $line = [Console]::In.ReadLine()
-  if ($null -eq $line) { break }
-  $parts = $line.Split(' ', 2)
-  $id = $parts[0]
-  $cmd = if ($parts.Length -gt 1) { $parts[1] } else { '' }
-  try {
-    $commandParts = $cmd.Split(' ')
-    switch ($commandParts[0]) {
-      'fg' {
-        $hwnd = [OpenPoodNative]::GetForegroundWindow()
-        $procId = [uint32]0
-        [OpenPoodNative]::GetWindowThreadProcessId($hwnd, [ref]$procId) | Out-Null
-        $name = ''
-        try { $name = [System.Diagnostics.Process]::GetProcessById([int]$procId).ProcessName } catch {}
-        $out.WriteLine("$id ok $([int64]$hwnd) $name")
-      }
-      'paste' {
-        if ($commandParts.Length -ne 3 -or $commandParts[1] -notmatch '^[1-9][0-9]*$' -or $commandParts[2] -notmatch '^[0-9]+$') { throw 'invalid paste target' }
-        if ([OpenPoodNative]::GetClipboardSequenceNumber() -ne [uint32]$commandParts[2]) {
-          $out.WriteLine("$id ok clipboard-changed")
-        } else {
-          $target = [IntPtr]([int64]$commandParts[1])
-          if ([OpenPoodNative]::GetForegroundWindow().ToInt64() -ne [int64]$commandParts[1]) {
-            if (-not [OpenPoodNative]::RestoreForeground($target)) {
-              $out.WriteLine("$id ok focus-changed")
-            } else {
-              [OpenPoodNative]::CtrlV()
-              $out.WriteLine("$id ok pasted")
-            }
-          } else {
-            [OpenPoodNative]::CtrlV()
-            $out.WriteLine("$id ok pasted")
-          }
-        }
-      }
-      'clipboard' {
-        $sequence = [OpenPoodNative]::GetClipboardSequenceNumber()
-        $flags = [OpenPoodNative]::ClipboardFlags()
-        $out.WriteLine("$id ok $sequence $flags")
-      }
-      default { $out.WriteLine("$id err unknown command") }
-    }
-  } catch {
-    $out.WriteLine("$id err $($_.Exception.Message -replace '[\r\n]+', ' ')")
-  }
-  $out.Flush()
-}
-"#;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ForegroundWindow {
-    pub hwnd: String,
-    pub process_name: String,
+    /// Raw HWND value; `HWND` itself is not `Send`, so it is rebuilt at the call site.
+    pub hwnd: isize,
 }
 
 #[derive(Debug, Clone)]
 pub struct ClipboardState {
-    pub sequence: String,
+    pub sequence: u32,
     pub has_files: bool,
     pub has_unsupported: bool,
     pub has_formats: bool,
 }
 
-struct Pending {
-    sender: oneshot::Sender<Result<String, String>>,
-}
-
-struct WinHostInner {
-    child: Option<Child>,
-    next_id: u64,
-    pending: HashMap<u64, Pending>,
-    ready: bool,
-    /// Bumped per spawn so a dead host's reader cannot reset its replacement.
-    generation: u64,
-}
-
-pub struct WinHost {
-    inner: Arc<Mutex<WinHostInner>>,
-}
-
-impl WinHost {
-    pub fn new() -> Self {
-        Self {
-            inner: Arc::new(Mutex::new(WinHostInner {
-                child: None,
-                next_id: 1,
-                pending: HashMap::new(),
-                ready: false,
-                generation: 0,
-            })),
-        }
-    }
-
-    pub fn warm(&self) {
-        let host = self.clone_handle();
-        tauri::async_runtime::spawn(async move {
-            let _ = host.ensure_ready().await;
-        });
-    }
-
-    fn clone_handle(&self) -> WinHostHandle {
-        WinHostHandle {
-            inner: Arc::clone(&self.inner),
-        }
-    }
-
-    pub async fn get_foreground_window(&self) -> ForegroundWindow {
-        match self.request("fg").await {
-            Ok(payload) => {
-                let mut parts = payload.splitn(2, ' ');
-                let hwnd = parts.next().unwrap_or("0").trim();
-                let process_name = parts
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_ascii_lowercase();
-                ForegroundWindow {
-                    hwnd: if hwnd.is_empty() { "0".into() } else { hwnd.to_string() },
-                    process_name,
-                }
-            }
-            Err(_) => ForegroundWindow {
-                hwnd: "0".into(),
-                process_name: String::new(),
-            },
-        }
-    }
-
-    pub async fn get_clipboard_state(&self) -> Result<ClipboardState, String> {
-        let payload = self.request("clipboard").await?;
-        let mut parts = payload.split_whitespace();
-        let sequence = parts.next().ok_or("invalid clipboard reply")?;
-        let flags: u8 = parts
-            .next()
-            .ok_or("invalid clipboard reply")?
-            .parse()
-            .map_err(|_| "invalid clipboard reply")?;
-        Ok(ClipboardState {
-            sequence: sequence.to_string(),
-            has_files: flags & 1 != 0,
-            has_unsupported: flags & 2 != 0,
-            has_formats: flags & 4 != 0,
-        })
-    }
-
-    pub async fn send_ctrl_v(&self, hwnd: &str, sequence: &str) -> Result<String, String> {
-        let valid_hwnd = hwnd.parse::<u64>().is_ok_and(|v| v > 0) && !hwnd.starts_with(['+', '0']);
-        let valid_seq = !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit());
-        if !valid_hwnd || !valid_seq {
-            return Err("invalid paste target".into());
-        }
-        self.request(&format!("paste {hwnd} {sequence}")).await
-    }
-
-    async fn request(&self, cmd: &str) -> Result<String, String> {
-        self.clone_handle().request(cmd).await
-    }
-}
-
-#[derive(Clone)]
-struct WinHostHandle {
-    inner: Arc<Mutex<WinHostInner>>,
-}
-
-impl WinHostHandle {
-    async fn ensure_ready(&self) -> Result<(), String> {
-        {
-            let guard = self.inner.lock().await;
-            if guard.ready && guard.child.is_some() {
-                return Ok(());
-            }
-        }
-        self.spawn_host().await
-    }
-
-    async fn spawn_host(&self) -> Result<(), String> {
-        let mut guard = self.inner.lock().await;
-        if let Some(child) = guard.child.as_mut() {
-            let _ = child.kill().await;
-        }
-        guard.pending.clear();
-        guard.ready = false;
-        guard.generation += 1;
-        let generation = guard.generation;
-
-        let mut command = Command::new("powershell.exe");
-        // CREATE_NO_WINDOW: give the host no console at all. Without it,
-        // Windows 11 opens a Windows Terminal window for powershell.exe,
-        // and `-WindowStyle Hidden` cannot hide that window.
-        #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
-        let mut child = command
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                HOST_SCRIPT,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "win host stdout missing".to_string())?;
-        let reader_host = self.clone();
-        tauri::async_runtime::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                reader_host.handle_line(generation, &line).await;
-            }
-            reader_host.fail_generation(generation, "win host exited").await;
-        });
-
-        guard.child = Some(child);
-        drop(guard);
-
-        match timeout(TokioDuration::from_millis(READY_TIMEOUT_MS), async {
-            loop {
-                if self.inner.lock().await.ready {
-                    return;
-                }
-                tokio::time::sleep(TokioDuration::from_millis(20)).await;
-            }
-        })
-        .await
-        {
-            Ok(_) => Ok(()),
-            Err(_) => {
-                self.fail_generation(generation, "win host did not become ready").await;
-                Err("win host did not become ready".into())
-            }
-        }
-    }
-
-    async fn handle_line(&self, generation: u64, line: &str) {
-        if line == "ready" {
-            let mut guard = self.inner.lock().await;
-            if guard.generation == generation {
-                guard.ready = true;
-            }
-            return;
-        }
-        let (id_str, rest) = match line.split_once(' ') {
-            Some(v) => v,
-            None => (line, ""),
-        };
-        let Ok(id) = id_str.parse::<u64>() else {
-            return;
-        };
-        let pending = {
-            let mut guard = self.inner.lock().await;
-            guard.pending.remove(&id)
-        };
-        let Some(pending) = pending else {
-            return;
-        };
-        let result = if let Some(payload) = rest.strip_prefix("ok ") {
-            Ok(payload.to_string())
-        } else if let Some(msg) = rest.strip_prefix("err ") {
-            Err(msg.to_string())
-        } else {
-            Err(format!("unexpected host reply: {line}"))
-        };
-        let _ = pending.sender.send(result);
-    }
-
-    async fn fail_all(&self, message: &str) {
-        let generation = self.inner.lock().await.generation;
-        self.fail_generation(generation, message).await;
-    }
-
-    /// Tear down only if `generation` is still the live host (it may have been replaced).
-    async fn fail_generation(&self, generation: u64, message: &str) {
-        let mut guard = self.inner.lock().await;
-        if guard.generation != generation {
-            return;
-        }
-        guard.ready = false;
-        if let Some(child) = guard.child.as_mut() {
-            let _ = child.start_kill();
-        }
-        guard.child = None;
-        for (_, pending) in guard.pending.drain() {
-            let _ = pending.sender.send(Err(message.to_string()));
-        }
-    }
-
-    async fn request(&self, cmd: &str) -> Result<String, String> {
-        self.ensure_ready().await?;
-        let (tx, rx) = oneshot::channel();
-        let id = {
-            let mut guard = self.inner.lock().await;
-            let id = guard.next_id;
-            guard.next_id += 1;
-            guard.pending.insert(id, Pending { sender: tx });
-            id
-        };
-        let written: Result<(), String> = async {
-            let mut guard = self.inner.lock().await;
-            let stdin = guard
-                .child
-                .as_mut()
-                .and_then(|child| child.stdin.as_mut())
-                .ok_or_else(|| "win host unavailable".to_string())?;
-            stdin
-                .write_all(format!("{id} {cmd}\n").as_bytes())
-                .await
-                .map_err(|e| e.to_string())?;
-            stdin.flush().await.map_err(|e| e.to_string())
-        }
-        .await;
-        if let Err(err) = written {
-            // Dead pipe: drop the host so the next request respawns it.
-            self.fail_all("win host write failed").await;
-            return Err(err);
-        }
-
-        match timeout(TokioDuration::from_millis(REQUEST_TIMEOUT_MS), rx).await {
-            Ok(Ok(Ok(payload))) => Ok(payload),
-            Ok(Ok(Err(err))) => Err(err),
-            Ok(Err(_)) => {
-                self.fail_all("win host request cancelled").await;
-                Err("win host request cancelled".into())
-            }
-            Err(_) => {
-                self.fail_all("win host timeout").await;
-                Err("win host timeout".into())
-            }
-        }
-    }
-}
-
 pub fn known_foreground(window: &ForegroundWindow) -> bool {
-    window.hwnd.parse::<u64>().ok().filter(|&v| v > 0).is_some()
+    window.hwnd > 0
 }
 
-pub async fn capture_foreground(host: &WinHost) -> Option<ForegroundWindow> {
-    for _ in 0..2 {
-        let window = host.get_foreground_window().await;
-        if known_foreground(&window) {
-            return Some(window);
-        }
+pub fn capture_foreground() -> Option<ForegroundWindow> {
+    // GetForegroundWindow returns null while focus is switching; one retry covers it.
+    (0..2)
+        .map(|_| ForegroundWindow { hwnd: native::foreground() })
+        .find(known_foreground)
+}
+
+pub fn clipboard_state() -> Result<ClipboardState, String> {
+    let sequence = native::clipboard_sequence();
+    let flags = native::clipboard_flags()?;
+    Ok(ClipboardState {
+        sequence,
+        has_files: flags & FILES != 0,
+        has_unsupported: flags & UNSUPPORTED != 0,
+        has_formats: flags & ANY != 0,
+    })
+}
+
+/// Pastes only if the clipboard still holds `sequence` and `hwnd` can be brought forward.
+/// Returns `pasted`, `clipboard-changed` or `focus-changed`.
+pub fn send_ctrl_v(hwnd: isize, sequence: u32) -> Result<&'static str, String> {
+    if hwnd <= 0 {
+        return Err("invalid paste target".into());
     }
-    None
+    if native::clipboard_sequence() != sequence {
+        return Ok("clipboard-changed");
+    }
+    if native::foreground() != hwnd && !native::restore_foreground(hwnd) {
+        return Ok("focus-changed");
+    }
+    native::ctrl_v()?;
+    Ok("pasted")
 }
 
 pub fn check_abort(abort: &AtomicBool) -> Result<(), String> {
@@ -483,5 +60,206 @@ pub fn check_abort(abort: &AtomicBool) -> Result<(), String> {
         Err("ยกเลิกการทำงานแล้ว".into())
     } else {
         Ok(())
+    }
+}
+
+const FILES: u8 = 1;
+const UNSUPPORTED: u8 = 2;
+const ANY: u8 = 4;
+
+/// Flags for one clipboard format. "Unsupported" means we could not restore it
+/// after overwriting the clipboard with text.
+fn classify_format(format: u32, name: &str, hint_allows: impl FnOnce() -> bool) -> u8 {
+    const CF_HDROP: u32 = 15;
+    // CF_TEXT, BITMAP, OEMTEXT, DIB, PALETTE, UNICODETEXT, ENHMETAFILE, LOCALE, DIBV5
+    const PLAIN: [u32; 8] = [1, 2, 7, 8, 9, 13, 16, 17];
+    let mut flags = ANY;
+    if format == CF_HDROP {
+        flags |= FILES;
+    }
+    if PLAIN.contains(&format) {
+        return flags;
+    }
+    let restorable = matches!(
+        name,
+        "HTML Format"
+            | "Rich Text Format"
+            | "PNG"
+            | "JFIF"
+            | "Chromium internal source URL"
+            | "Chromium internal source RFH token"
+            | "DataObject"
+            | "Ole Private Data"
+    ) || (matches!(name, "CanIncludeInClipboardHistory" | "CanUploadToCloudClipboard")
+        && hint_allows());
+    if !restorable {
+        flags |= UNSUPPORTED;
+    }
+    flags
+}
+
+#[cfg(windows)]
+mod native {
+    use std::ffi::c_void;
+
+    use windows::Win32::Foundation::{GetLastError, SetLastError, HGLOBAL, HWND, WIN32_ERROR};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
+        GetClipboardSequenceNumber, OpenClipboard,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+        VIRTUAL_KEY, VK_CONTROL, VK_V,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
+        SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    pub fn foreground() -> isize {
+        unsafe { GetForegroundWindow() }.0 as isize
+    }
+
+    pub fn clipboard_sequence() -> u32 {
+        unsafe { GetClipboardSequenceNumber() }
+    }
+
+    /// Clipboard-history hint formats hold a DWORD; non-zero means "allowed".
+    fn hint_allows(format: u32) -> bool {
+        unsafe {
+            let Ok(handle) = GetClipboardData(format) else {
+                return false;
+            };
+            let mem = HGLOBAL(handle.0);
+            let data = GlobalLock(mem);
+            if data.is_null() {
+                return false;
+            }
+            let allowed = GlobalSize(mem) >= 4 && std::ptr::read_unaligned(data as *const i32) != 0;
+            let _ = GlobalUnlock(mem);
+            allowed
+        }
+    }
+
+    pub fn clipboard_flags() -> Result<u8, String> {
+        unsafe { OpenClipboard(None) }.map_err(|_| "clipboard unavailable".to_string())?;
+        let mut flags = 0;
+        let mut format = 0;
+        let result = loop {
+            // EnumClipboardFormats returns 0 both at the end and on error; last error tells them apart.
+            unsafe { SetLastError(WIN32_ERROR(0)) };
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break if unsafe { GetLastError() }.0 == 0 {
+                    Ok(flags)
+                } else {
+                    Err("clipboard enumeration failed".to_string())
+                };
+            }
+            let mut buf = [0u16; 256];
+            let len = unsafe { GetClipboardFormatNameW(format, &mut buf) }.max(0) as usize;
+            let name = String::from_utf16_lossy(&buf[..len]);
+            flags |= super::classify_format(format, &name, || hint_allows(format));
+        };
+        let _ = unsafe { CloseClipboard() };
+        result
+    }
+
+    fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    pub fn ctrl_v() -> Result<(), String> {
+        let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
+        let size = std::mem::size_of::<INPUT>() as i32;
+        if unsafe { SendInput(&inputs, size) } != inputs.len() as u32 {
+            // Release whatever went down so Ctrl is not left stuck.
+            unsafe { SendInput(&inputs[2..], size) };
+            return Err("input injection blocked".into());
+        }
+        Ok(())
+    }
+
+    /// Windows blocks a bare SetForegroundWindow from a background thread;
+    /// attach to the target's and the current foreground's input queues first.
+    pub fn restore_foreground(target: isize) -> bool {
+        let hwnd = HWND(target as *mut c_void);
+        unsafe {
+            if !IsWindow(Some(hwnd)).as_bool() {
+                return false;
+            }
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let fg = GetForegroundWindow();
+            let this_thread = GetCurrentThreadId();
+            let target_thread = GetWindowThreadProcessId(hwnd, None);
+            let fg_thread = if fg.is_invalid() { 0 } else { GetWindowThreadProcessId(fg, None) };
+            let attached_target = target_thread != 0
+                && target_thread != this_thread
+                && AttachThreadInput(this_thread, target_thread, true).as_bool();
+            let attached_fg = fg_thread != 0
+                && fg_thread != this_thread
+                && fg_thread != target_thread
+                && AttachThreadInput(this_thread, fg_thread, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            let ok = SetForegroundWindow(hwnd).as_bool();
+            if attached_fg {
+                let _ = AttachThreadInput(this_thread, fg_thread, false);
+            }
+            if attached_target {
+                let _ = AttachThreadInput(this_thread, target_thread, false);
+            }
+            ok && GetForegroundWindow() == hwnd
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod native {
+    pub fn foreground() -> isize {
+        0
+    }
+    pub fn clipboard_sequence() -> u32 {
+        0
+    }
+    pub fn clipboard_flags() -> Result<u8, String> {
+        Err("clipboard unavailable".into())
+    }
+    pub fn restore_foreground(_: isize) -> bool {
+        false
+    }
+    pub fn ctrl_v() -> Result<(), String> {
+        Err("input injection blocked".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_clipboard_formats() {
+        let never = || -> bool { panic!("hint read for a non-hint format") };
+        assert_eq!(classify_format(13, "", never), ANY);
+        assert_eq!(classify_format(15, "", never), ANY | FILES | UNSUPPORTED);
+        assert_eq!(classify_format(49_000, "HTML Format", never), ANY);
+        assert_eq!(classify_format(49_001, "Custom App Data", never), ANY | UNSUPPORTED);
+        assert_eq!(classify_format(49_002, "CanIncludeInClipboardHistory", || true), ANY);
+        assert_eq!(
+            classify_format(49_002, "CanIncludeInClipboardHistory", || false),
+            ANY | UNSUPPORTED
+        );
     }
 }
