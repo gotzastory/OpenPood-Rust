@@ -103,16 +103,6 @@ pub async fn open_or_focus_main(app: &AppHandle, route: &str) -> Result<(), Stri
     // Onboarding mic test and Settings mic list run in this window (Issue #2).
     crate::runtime::mic_permission::allow_app_microphone(&win);
 
-    let handle = app.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            if let Some(window) = handle.get_webview_window(MAIN_LABEL) {
-                let _ = window.hide();
-            }
-        }
-    });
-
     Ok(())
 }
 

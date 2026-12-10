@@ -107,15 +107,13 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
             let window = tauri::async_runtime::block_on(capture_foreground(&host));
             let _ = tx.send(window);
         });
-        if let Ok(Some(window)) = rx.recv_timeout(std::time::Duration::from_millis(2_000)) {
-            *state.pending_foreground.lock() = Some(window.clone());
-            *state.last_foreground.lock() = Some(window);
-        }
+        // Always overwrite: a missed capture must not reuse the previous run's window.
+        *state.pending_foreground.lock() =
+            rx.recv_timeout(std::time::Duration::from_millis(2_000)).ok().flatten();
         let _ = set_escape_cancel(&app, true);
     }
 
-    let _ = app.emit_to("widget", "hotkey:toggle-recording", mode.clone());
-    let _ = app.emit("hotkey:toggle-recording", mode);
+    let _ = app.emit_to("widget", "hotkey:toggle-recording", mode);
 }
 
 pub fn set_escape_cancel(app: &AppHandle, enabled: bool) -> Result<(), String> {

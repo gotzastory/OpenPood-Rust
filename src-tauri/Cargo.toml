@@ -17,7 +17,6 @@ embed-resource = "3"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-opener = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
@@ -31,7 +30,6 @@ base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
 parking_lot = "0.12"
-thiserror = "2"
 dirs = "6"
 bytes = "1"
 url = "2"

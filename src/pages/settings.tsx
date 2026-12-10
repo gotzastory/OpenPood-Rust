@@ -3,12 +3,13 @@ import { UpdatePanel } from '../components/UpdatePanel';
 import { HotkeyBadges, HotkeyModal } from "../components/HotkeyModal";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices } from "../lib/micDevices";
 import type { AppSettings } from "../types";
-import { ELEVENLABS_API_BASE, ELEVENLABS_STT_ONLY_MESSAGE, isElevenLabsProvider } from "../lib/elevenlabs";
+import { ELEVENLABS_STT_ONLY_MESSAGE, isElevenLabsProvider } from "../lib/elevenlabs";
 import {
   GEMINI_MODELS,
   ELEVENLABS_MODELS,
   OPENAI_MODELS,
   OPENROUTER_MODELS,
+  PROVIDER_DEFAULTS,
   type TranscriptionModel,
 } from "../lib/transcriptionModels";
 import { StatusToast } from "../components/StatusToast";
@@ -43,26 +44,10 @@ const PROVIDER_PRESETS: Record<
   Exclude<ProviderKey, "custom">,
   { baseUrl: string; models: TranscriptionModel[]; chatModel: string }
 > = {
-  openai: {
-    baseUrl: "https://api.openai.com/v1",
-    models: OPENAI_MODELS,
-    chatModel: "gpt-4o-mini",
-  },
-  openrouter: {
-    baseUrl: "https://openrouter.ai/api/v1",
-    models: OPENROUTER_MODELS,
-    chatModel: "google/gemini-3.5-flash-lite",
-  },
-  gemini: {
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    models: GEMINI_MODELS,
-    chatModel: "gemini-3.5-flash-lite",
-  },
-  elevenlabs: {
-    baseUrl: ELEVENLABS_API_BASE,
-    models: ELEVENLABS_MODELS,
-    chatModel: "",
-  },
+  openai: { ...PROVIDER_DEFAULTS.openai, models: OPENAI_MODELS },
+  openrouter: { ...PROVIDER_DEFAULTS.openrouter, models: OPENROUTER_MODELS },
+  gemini: { ...PROVIDER_DEFAULTS.gemini, models: GEMINI_MODELS },
+  elevenlabs: { ...PROVIDER_DEFAULTS.elevenlabs, models: ELEVENLABS_MODELS },
 };
 
 const TRANSLATE_LANGUAGES: Record<string, string> = {

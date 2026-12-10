@@ -46,18 +46,13 @@ pub fn strip_special_tokens(text: &str) -> String {
 }
 
 fn looks_wrong_language(text: &str) -> bool {
-    static UNEXPECTED: OnceLock<Regex> = OnceLock::new();
-    static VIET: OnceLock<Regex> = OnceLock::new();
-    let unexpected = UNEXPECTED.get_or_init(|| {
-        Regex::new(
-            r"[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0E80-\u0EFF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]",
-        )
-        .unwrap()
-    });
-    let vietnamese = VIET.get_or_init(|| {
-        Regex::new(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ]")
-            .unwrap()
-    });
+    const VIETNAMESE: &str = "àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐ";
+    // Cyrillic, Arabic, Devanagari, Lao, kana, CJK, Hangul.
+    let unexpected = |ch: char| {
+        matches!(ch, '\u{0400}'..='\u{04FF}' | '\u{0600}'..='\u{06FF}' | '\u{0900}'..='\u{097F}'
+            | '\u{0E80}'..='\u{0EFF}' | '\u{3040}'..='\u{30FF}' | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}')
+    };
 
     let letters: String = text
         .chars()
@@ -69,10 +64,10 @@ fn looks_wrong_language(text: &str) -> bool {
     let mut unexpected_count = 0;
     let mut viet_count = 0;
     for ch in letters.chars() {
-        if unexpected.is_match(&ch.to_string()) {
+        if unexpected(ch) {
             unexpected_count += 1;
         }
-        if vietnamese.is_match(&ch.to_string()) {
+        if VIETNAMESE.contains(ch) {
             viet_count += 1;
         }
     }

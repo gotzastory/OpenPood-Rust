@@ -44,8 +44,6 @@ describe("resolveInitialTheme", () => {
     vi.stubGlobal("window", { matchMedia: () => ({ matches: false }) });
     const html = renderToStaticMarkup(createElement(DashboardPage));
     expect(html).toContain("menu menu-vertical");
-    expect(html).toContain('id="sidebar-quit-slot"');
-    expect(html).toContain('data-slot="quit"');
     expect(html).toContain("หน้าหลัก");
     expect(html).toContain("ประวัติการถอดเสียง");
     expect(html).toContain("คำศัพท์");

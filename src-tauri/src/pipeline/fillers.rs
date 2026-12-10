@@ -24,8 +24,17 @@ pub fn strip_fillers(text: &str) -> String {
         return text.to_string();
     }
 
-    let mut out = thai_fillers().replace_all(text, "$1$2").to_string();
-    out = english_fillers().replace_all(&out, "$1$2").to_string();
+    // Each match eats its trailing boundary, so back-to-back fillers need another pass.
+    let mut out = text.to_string();
+    loop {
+        let next = english_fillers()
+            .replace_all(&thai_fillers().replace_all(&out, "$1$2"), "$1$2")
+            .into_owned();
+        if next == out {
+            break;
+        }
+        out = next;
+    }
     // No backrefs in `regex` — collapse each comma style separately.
     static COMMAS: OnceLock<[(Regex, &'static str); 3]> = OnceLock::new();
     let commas = COMMAS.get_or_init(|| {
@@ -84,6 +93,11 @@ mod tests {
     #[test]
     fn strips_thai_and_english_fillers() {
         assert_eq!(strip_fillers("อืม สวัสดี um hello"), "สวัสดี hello");
+    }
+
+    #[test]
+    fn strips_back_to_back_fillers() {
+        assert_eq!(strip_fillers("อืม อืม ครับ um um hello"), "ครับ hello");
     }
 
     #[test]

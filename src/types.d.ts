@@ -71,13 +71,6 @@ export interface CorrectionRule {
   to: string;
 }
 
-/** Per-app override; `process` is a lowercase substring of the process name. */
-export interface AppProfile {
-  process: string;
-  polish: boolean;
-  /** Empty keeps the built-in tone hint for the app's category. */
-  tone: string;
-}
 
 interface TypelessApi {
   /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
@@ -114,8 +107,6 @@ interface TypelessApi {
   setDictionary(words: string[]): Promise<string[]>;
   listCorrections(): Promise<CorrectionRule[]>;
   setCorrections(rules: CorrectionRule[]): Promise<CorrectionRule[]>;
-  listAppProfiles(): Promise<AppProfile[]>;
-  setAppProfiles(profiles: AppProfile[]): Promise<AppProfile[]>;
 }
 
 declare global {

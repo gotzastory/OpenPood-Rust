@@ -8,12 +8,11 @@ pub mod translate;
 
 use serde::{Deserialize, Serialize};
 
-use crate::storage::settings::{is_eleven_labs, AppSettings};
+use crate::storage::settings::is_eleven_labs;
 use crate::windows_host::WinHost;
 use crate::AppState;
 
 use self::fillers::{normalize_thai_spacing, strip_fillers};
-use self::llm::LlmError;
 use self::polish::polish_text;
 use self::translate::translate_text;
 use self::transcribe::transcribe_audio;
@@ -55,18 +54,7 @@ pub async fn run_transcription(
     let settings = services.state.settings.get();
     let dictionary = &services.state.dictionary;
 
-    let target = services
-        .state
-        .pending_foreground
-        .lock()
-        .clone()
-        .or_else(|| {
-            services
-                .state
-                .last_foreground
-                .lock()
-                .clone()
-        });
+    let target = services.state.pending_foreground.lock().clone();
 
     let abort = services.abort;
     if abort.load(std::sync::atomic::Ordering::SeqCst) {
@@ -76,10 +64,6 @@ pub async fn run_transcription(
             error: Some("ยกเลิกการทำงานแล้ว".into()),
             pasted: None,
         };
-    }
-
-    if mode == RecordingMode::Translate && is_eleven_labs(&settings) {
-        return fail(LlmError::message(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE).to_string());
     }
 
     let bias = dictionary.dictionary_prompt();
@@ -113,8 +97,12 @@ pub async fn run_transcription(
     }
 
     if settings.save_history {
-        let _ = services.state.history.add(text.clone(), duration_ms, &settings.model);
-        services.state.emit_history_updated();
+        match services.state.history.add(text.clone(), duration_ms, &settings.model) {
+            Ok(_) => services.state.emit_history_updated(),
+            Err(err) => {
+                let _ = crate::notify_failure(&services.state.app_handle, "บันทึกประวัติไม่สำเร็จ", &err.to_string());
+            }
+        }
     }
 
     let paste_result = crate::windows_host::paste::paste_at_cursor(
@@ -140,31 +128,21 @@ fn fail(err: String) -> TranscribeResult {
     TranscribeResult {
         ok: false,
         text: None,
-        error: Some(err.to_string()),
+        error: Some(err),
         pasted: None,
     }
 }
 
 fn maybe_notify_paste(state: &AppState, paste: &crate::windows_host::paste::PasteResult) {
     use tauri_plugin_notification::NotificationExt;
-    let (title, body) = match paste.reason.as_deref() {
-        Some("target-unknown") => (
-            "ยืนยันหน้าต่างปลายทางไม่ได้",
-            "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง",
-        ),
-        Some("focus-changed") => (
-            "ยืนยันหน้าต่างปลายทางไม่ได้",
-            "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง",
-        ),
+    const MANUAL: &str = "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง";
+    let (title, body) = match paste.reason {
+        Some("target-unknown" | "focus-changed") => ("ยืนยันหน้าต่างปลายทางไม่ได้", MANUAL),
         Some("clipboard-preserved") => (
             "เก็บ clipboard เดิมไว้แล้ว",
             "clipboard มีไฟล์ รูปแบบพิเศษ หรือถูกเปลี่ยน กรุณาคัดลอกข้อความจาก History",
         ),
-        Some("paste-failed") => (
-            "วางข้อความไม่สำเร็จ",
-            "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง",
-        ),
-        _ if !paste.pasted => ("วางข้อความไม่สำเร็จ", "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง"),
+        _ if !paste.pasted => ("วางข้อความไม่สำเร็จ", MANUAL),
         _ => return,
     };
     let _ = state
@@ -174,13 +152,4 @@ fn maybe_notify_paste(state: &AppState, paste: &crate::windows_host::paste::Past
         .title(title)
         .body(body)
         .show();
-}
-
-impl PipelineServices<'_> {
-    pub fn check_provider(settings: &AppSettings) -> Result<(), String> {
-        if settings.api_key.is_empty() {
-            return Err("ยังไม่ได้ตั้งค่า API key ในหน้า Settings".into());
-        }
-        Ok(())
-    }
 }

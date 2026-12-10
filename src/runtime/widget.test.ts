@@ -28,7 +28,7 @@ beforeEach(() => {
   };
   pill = { dataset: { state: 'idle' } };
   const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, wave: {
-    width: 160, height: 28, getContext: () => ({ clearRect: vi.fn(), fillRect: vi.fn() }),
+    width: 160, height: 28, getContext: () => ({ clearRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn() }),
   } };
   vi.stubGlobal('document', { getElementById: (id: string) => elements[id] });
   vi.stubGlobal('window', {

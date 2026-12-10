@@ -1,4 +1,3 @@
-// Shared provider configuration; API credentials remain in Electron main.
 export const ELEVENLABS_API_BASE = 'https://api.elevenlabs.io/v1';
 export const ELEVENLABS_DEFAULT_MODEL = 'scribe_v2';
 export const ELEVENLABS_STT_ONLY_MESSAGE =

@@ -1,4 +1,12 @@
-import { ELEVENLABS_DEFAULT_MODEL } from './elevenlabs';
+import { ELEVENLABS_API_BASE, ELEVENLABS_DEFAULT_MODEL } from './elevenlabs';
+
+/** Base URL and polish/translate chat model per built-in provider (Onboarding + Settings). */
+export const PROVIDER_DEFAULTS = {
+  openai: { baseUrl: "https://api.openai.com/v1", chatModel: "gpt-4o-mini" },
+  openrouter: { baseUrl: "https://openrouter.ai/api/v1", chatModel: "google/gemini-3.5-flash-lite" },
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", chatModel: "gemini-3.5-flash-lite" },
+  elevenlabs: { baseUrl: ELEVENLABS_API_BASE, chatModel: "" },
+} as const;
 
 export const ELEVENLABS_MODELS: TranscriptionModel[] = [
   { id: ELEVENLABS_DEFAULT_MODEL, name: 'Scribe v2' },
