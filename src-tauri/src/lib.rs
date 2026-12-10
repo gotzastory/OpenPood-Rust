@@ -7,7 +7,7 @@ mod storage;
 mod windows_host;
 
 use app_state::AppState;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
@@ -48,9 +48,16 @@ pub fn run() {
         app.manage(state);
         app.manage(runtime::hotkeys::HotkeyRegistry::new());
 
-        let open_item = MenuItem::with_id(app, "open_dashboard", "Open Dashboard", true, None::<&str>)?;
-        let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-        let tray_menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+        let open_item = MenuItem::with_id(app, "open_dashboard", "เปิดแอป", true, None::<&str>)?;
+        let settings_item = MenuItem::with_id(app, "open_settings", "ตั้งค่า", true, None::<&str>)?;
+        // No updater yet; Settings holds the update card, as in the Electron tray.
+        let update_item = MenuItem::with_id(app, "open_update", "อัปเดตเวอร์ชัน", true, None::<&str>)?;
+        let separator = PredefinedMenuItem::separator(app)?;
+        let quit_item = MenuItem::with_id(app, "quit", "ออกจากโปรแกรม", true, None::<&str>)?;
+        let tray_menu = Menu::with_items(
+            app,
+            &[&open_item, &settings_item, &update_item, &separator, &quit_item],
+        )?;
 
         let mut tray_builder = TrayIconBuilder::new()
             .menu(&tray_menu)
@@ -60,17 +67,17 @@ pub fn run() {
             tray_builder = tray_builder.icon(icon.clone());
         }
         let _tray = tray_builder
-            .on_menu_event(|app, event| match event.id.as_ref() {
-                "open_dashboard" => {
-                    let app = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        let _ = runtime::window::open_or_focus_main(&app, "/").await;
-                    });
-                }
-                "quit" => {
-                    app.exit(0);
-                }
-                _ => {}
+            .on_menu_event(|app, event| {
+                let route = match event.id.as_ref() {
+                    "open_dashboard" => "/",
+                    "open_settings" | "open_update" => "/settings",
+                    "quit" => return app.exit(0),
+                    _ => return,
+                };
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = runtime::window::open_or_focus_main(&app, route).await;
+                });
             })
             .on_tray_icon_event(|tray, event| {
                 // One left click sends Click twice (down + up); open on release only.
