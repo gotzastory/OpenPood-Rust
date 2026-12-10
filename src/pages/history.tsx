@@ -22,6 +22,7 @@ export function HistoryPage() {
   const [saveHistory, setSaveHistory] = useState(true);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLDialogElement>(null);
   const filtered = useMemo(() => filterHistory(entries ?? [], query), [entries, query]);
   const { pageCount, currentPage, start, end } = pageWindow(filtered.length, page, RUNTIME.historyPageSize);
   const visibleEntries = filtered.slice(start, end);
@@ -92,8 +93,7 @@ export function HistoryPage() {
   }, []);
 
   const clearHistory = async () => {
-    if (!confirm("ลบประวัติการอัดเสียงทั้งหมด? ทำย้อนกลับไม่ได้")) return;
-
+    confirmRef.current?.close();
     try {
       setEntries(await window.typeless.clearHistory());
       setPage(0);
@@ -136,7 +136,7 @@ export function HistoryPage() {
           type="button"
           className={`${BTN} history-clear-btn shrink-0`}
           disabled={!entries?.length}
-          onClick={() => void clearHistory()}
+          onClick={() => confirmRef.current?.showModal()}
         >
           <Icon svg={icons.trash} />
           <span>ล้างประวัติ</span>
@@ -148,6 +148,36 @@ export function HistoryPage() {
           การบันทึกประวัติถูกปิดอยู่ในการตั้งค่า
         </div>
       )}
+
+      <dialog ref={confirmRef} className="modal" aria-labelledby="clear-history-title">
+        <div className="modal-box w-[min(400px,calc(100vw-2rem))] p-6">
+          <div className="flex items-start gap-4">
+            <span
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-error/15 text-error [&_svg]:h-5 [&_svg]:w-5"
+              aria-hidden="true"
+            >
+              <Icon svg={icons.trash} />
+            </span>
+            <div className="min-w-0">
+              <h3 id="clear-history-title" className="text-base font-semibold">ล้างประวัติทั้งหมด?</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-secondary">
+                ข้อความที่ถอดเสียงไว้ทั้ง {entries?.length ?? 0} รายการจะถูกลบออกจากเครื่องนี้ และกู้คืนไม่ได้
+              </p>
+            </div>
+          </div>
+          <form method="dialog" className="modal-action mt-6">
+            {/* Cancel takes focus so a stray Enter never wipes history. */}
+            <button type="submit" className={BTN} autoFocus>ยกเลิก</button>
+            <button type="button" className={`${BTN} btn-error`} onClick={() => void clearHistory()}>
+              <Icon svg={icons.trash} />
+              <span>ลบทั้งหมด</span>
+            </button>
+          </form>
+        </div>
+        <form method="dialog" className="modal-backdrop">
+          <button type="submit" aria-label="ปิด" tabIndex={-1} />
+        </form>
+      </dialog>
 
       <StatusToast text={status} kind={status.includes("ไม่สำเร็จ") ? "error" : "success"} align="center" />
 
