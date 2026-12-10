@@ -4,8 +4,8 @@ use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use super::ForegroundWindow;
-use super::{check_abort, WinHost};
-use crate::runtime::{CLIPBOARD_RESTORE_MS, CLIPBOARD_SETTLE_MS};
+use super::{check_abort, known_foreground, WinHost};
+use crate::runtime::CLIPBOARD_SETTLE_MS;
 
 #[derive(Debug, Clone)]
 pub struct PasteResult {
@@ -28,7 +28,7 @@ pub async fn paste_at_cursor(
     }
 
     let target = match target {
-        Some(t) if regex::Regex::new(r"^[1-9]\d*$").unwrap().is_match(&t.hwnd) => t,
+        Some(t) if known_foreground(t) => t,
         _ => {
             let _ = app.clipboard().write_text(text);
             return PasteResult {
@@ -41,7 +41,6 @@ pub async fn paste_at_cursor(
     let before = match host.get_clipboard_state().await {
         Ok(state) => state,
         Err(_) => {
-            // Host probe failed — still deliver via clipboard.
             let _ = app.clipboard().write_text(text);
             return PasteResult {
                 pasted: false,
@@ -50,8 +49,7 @@ pub async fn paste_at_cursor(
         }
     };
 
-    // Only file drops are sacred; "unsupported" / empty-text formats used to
-    // abort here and left History full but nothing pasted or on the clipboard.
+    // Only file drops are kept; other formats get overwritten by the transcript.
     if before.has_files {
         return PasteResult {
             pasted: false,
@@ -147,11 +145,9 @@ pub async fn paste_at_cursor(
         }
     }
 
-    tokio::time::sleep(std::time::Duration::from_millis(CLIPBOARD_RESTORE_MS)).await;
     // shortcut: do not restore previous clipboard after paste — leave transcript so
     // Ctrl+V still works when SendInput reports ok but the target ignored it.
     // Upgrade when we have a reliable in-app paste ack.
-    let _ = can_restore;
 
     PasteResult {
         pasted: true,

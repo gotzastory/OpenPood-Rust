@@ -1,4 +1,4 @@
-// Shared limits and timing policy — mirrors src/lib/runtimeConfig.ts.
+// Shared limits and timing policy (frontend copies live in src/lib/runtimeConfig.ts).
 pub mod autostart;
 pub mod hotkeys;
 pub mod mic_permission;
@@ -12,10 +12,7 @@ pub const MAX_AUDIO_BYTES: usize = 50 * 1024 * 1024;
 pub const MIN_RECORDING_MS: u64 = 400;
 pub const RECORDER_STOP_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_RECORDING_SEC: u32 = 600;
-pub const HOTKEY_ACK_TIMEOUT_MS: u64 = 25_000;
 pub const CLIPBOARD_SETTLE_MS: u64 = 40;
-pub const CLIPBOARD_RESTORE_MS: u64 = 1_000;
-pub const MAX_CLIPBOARD_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_HISTORY_ENTRIES: usize = 500;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 

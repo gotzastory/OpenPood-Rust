@@ -83,7 +83,6 @@ pub struct AppState {
     pub recording_state: Mutex<WidgetState>,
     pub hotkey_pending: AtomicBool,
     pub pending_foreground: Mutex<Option<ForegroundWindow>>,
-    pub last_foreground: Mutex<Option<ForegroundWindow>>,
 }
 
 impl AppState {
@@ -104,7 +103,6 @@ impl AppState {
             recording_state: Mutex::new(WidgetState::Idle),
             hotkey_pending: AtomicBool::new(false),
             pending_foreground: Mutex::new(None),
-            last_foreground: Mutex::new(None),
         }
     }
 
@@ -118,14 +116,6 @@ impl AppState {
 
     pub fn emit_provider_changed(&self) {
         let _ = self.app_handle.emit("provider:changed", ());
-    }
-
-    pub fn emit_navigate(&self, route: &str) {
-        let _ = self.app_handle.emit("nav:goto", route);
-    }
-
-    pub fn emit_toggle_recording(&self, mode: &str) {
-        let _ = self.app_handle.emit("hotkey:toggle-recording", mode);
     }
 
     pub fn emit_cancel_recording(&self) {

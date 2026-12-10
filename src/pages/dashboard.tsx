@@ -187,9 +187,6 @@ export function DashboardPage() {
           {navItem("การตั้งค่า", icons.settings, navigation.route === "/settings", () => {
             location.hash = "/settings";
           })}
-          {/* PR #6 appends DashboardNavItem label="ออกจากโปรแกรม" here.
-              The slot stays in the footer menu and takes no height until that item exists. */}
-          <li id="sidebar-quit-slot" data-slot="quit" hidden />
         </ul>
       </aside>
       <main

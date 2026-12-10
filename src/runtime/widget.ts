@@ -101,14 +101,9 @@ export function mountWidget(root: HTMLElement) {
       const barH = Math.max(3, v * h);
       const x = i * (barWidth + gap);
       const y = h / 2 - barH / 2;
-      // Rounded bars as in the Figma overlay pill; fillRect where roundRect is missing.
-      if (typeof ctx.roundRect === "function") {
-        ctx.beginPath();
-        ctx.roundRect(x, y, barWidth, barH, 1.5);
-        ctx.fill();
-      } else {
-        ctx.fillRect(x, y, barWidth, barH);
-      }
+      ctx.beginPath();
+      ctx.roundRect(x, y, barWidth, barH, 1.5);
+      ctx.fill();
     }
     rafId = requestAnimationFrame(drawLiveBars);
   }

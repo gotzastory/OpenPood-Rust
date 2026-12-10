@@ -2,7 +2,6 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  AppProfile,
   AppSettings,
   CorrectionRule,
   HistoryEntry,
@@ -89,9 +88,6 @@ export const typeless = {
   listCorrections: (): Promise<CorrectionRule[]> => invoke("list_corrections"),
   setCorrections: (rules: CorrectionRule[]): Promise<CorrectionRule[]> =>
     invoke("set_corrections", { rules }),
-  listAppProfiles: async (): Promise<AppProfile[]> => [],
-  setAppProfiles: async (profiles: AppProfile[]): Promise<AppProfile[]> =>
-    profiles,
 };
 
 export type TypelessApi = typeof typeless;

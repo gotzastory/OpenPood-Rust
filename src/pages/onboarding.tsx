@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
-import { ELEVENLABS_API_BASE, ELEVENLABS_DEFAULT_MODEL, isElevenLabsProvider } from "../lib/elevenlabs";
+import { ELEVENLABS_DEFAULT_MODEL, isElevenLabsProvider } from "../lib/elevenlabs";
+import { PROVIDER_DEFAULTS } from "../lib/transcriptionModels";
 import { resolveInitialTheme } from "../lib/theme";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices, type MicDeviceList } from "../lib/micDevices";
 import { goToDashboardAfterOnboarding } from "../lib/onboardingExit";
@@ -19,38 +20,31 @@ const PROVIDERS: ProviderPreset[] = [
     key: "openrouter",
     name: "OpenRouter (แนะนำ)",
     sub: "gemini-3.5-transcribe · gemini-3.5-flash-lite",
-    baseUrl: "https://openrouter.ai/api/v1",
+    baseUrl: PROVIDER_DEFAULTS.openrouter.baseUrl,
     model: "google/gemini-3.5-transcribe",
   },
   {
     key: "gemini",
     name: "Gemini (Google AI Studio)",
     sub: "aistudio.google.com · gemini-3.5-flash",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    baseUrl: PROVIDER_DEFAULTS.gemini.baseUrl,
     model: "gemini-3.5-flash",
   },
   {
     key: "openai",
     name: "OpenAI",
     sub: "api.openai.com · whisper-1",
-    baseUrl: "https://api.openai.com/v1",
+    baseUrl: PROVIDER_DEFAULTS.openai.baseUrl,
     model: "whisper-1",
   },
   {
     key: "elevenlabs",
     name: "ElevenLabs",
     sub: "Scribe v2 · ถอดเสียงเท่านั้น",
-    baseUrl: ELEVENLABS_API_BASE,
+    baseUrl: PROVIDER_DEFAULTS.elevenlabs.baseUrl,
     model: ELEVENLABS_DEFAULT_MODEL,
   },
 ];
-
-const CHAT_MODEL_BY_PROVIDER: Record<ProviderPreset["key"], string> = {
-  elevenlabs: "",
-  openrouter: "google/gemini-3.5-flash-lite",
-  gemini: "gemini-3.5-flash-lite",
-  openai: "gpt-4o-mini",
-};
 
 const TOTAL_STEPS = 5;
 const STEP_LABELS = ["ต้อนรับ", "ผู้ให้บริการ", "ไมโครโฟน", "ปุ่มลัด", "ทดสอบ"];
@@ -359,7 +353,7 @@ export function OnboardingPage() {
                     : {}),
                   apiBaseUrl: provider.baseUrl,
                   model: provider.model,
-                  chatModel: CHAT_MODEL_BY_PROVIDER[state.provider],
+                  chatModel: PROVIDER_DEFAULTS[state.provider].chatModel,
                   ...(state.provider === "elevenlabs" ? { aiPolishEnabled: false } : {}),
                   micDeviceId: state.micDeviceId,
                   hotkey: state.hotkey.trim() || "Control+Space",

@@ -198,6 +198,8 @@ struct WinHostInner {
     next_id: u64,
     pending: HashMap<u64, Pending>,
     ready: bool,
+    /// Bumped per spawn so a dead host's reader cannot reset its replacement.
+    generation: u64,
 }
 
 pub struct WinHost {
@@ -212,6 +214,7 @@ impl WinHost {
                 next_id: 1,
                 pending: HashMap::new(),
                 ready: false,
+                generation: 0,
             })),
         }
     }
@@ -269,11 +272,9 @@ impl WinHost {
     }
 
     pub async fn send_ctrl_v(&self, hwnd: &str, sequence: &str) -> Result<String, String> {
-        if !regex::Regex::new(r"^[1-9]\d*$")
-            .unwrap()
-            .is_match(hwnd)
-            || !regex::Regex::new(r"^\d+$").unwrap().is_match(sequence)
-        {
+        let valid_hwnd = hwnd.parse::<u64>().is_ok_and(|v| v > 0) && !hwnd.starts_with(['+', '0']);
+        let valid_seq = !sequence.is_empty() && sequence.bytes().all(|b| b.is_ascii_digit());
+        if !valid_hwnd || !valid_seq {
             return Err("invalid paste target".into());
         }
         self.request(&format!("paste {hwnd} {sequence}")).await
@@ -307,6 +308,8 @@ impl WinHostHandle {
         }
         guard.pending.clear();
         guard.ready = false;
+        guard.generation += 1;
+        let generation = guard.generation;
 
         let mut command = Command::new("powershell.exe");
         // CREATE_NO_WINDOW: give the host no console at all. Without it,
@@ -337,9 +340,9 @@ impl WinHostHandle {
         tauri::async_runtime::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                reader_host.handle_line(&line).await;
+                reader_host.handle_line(generation, &line).await;
             }
-            reader_host.fail_all("win host exited");
+            reader_host.fail_generation(generation, "win host exited").await;
         });
 
         guard.child = Some(child);
@@ -357,15 +360,18 @@ impl WinHostHandle {
         {
             Ok(_) => Ok(()),
             Err(_) => {
-                self.fail_all("win host did not become ready");
+                self.fail_generation(generation, "win host did not become ready").await;
                 Err("win host did not become ready".into())
             }
         }
     }
 
-    async fn handle_line(&self, line: &str) {
+    async fn handle_line(&self, generation: u64, line: &str) {
         if line == "ready" {
-            self.inner.lock().await.ready = true;
+            let mut guard = self.inner.lock().await;
+            if guard.generation == generation {
+                guard.ready = true;
+            }
             return;
         }
         let (id_str, rest) = match line.split_once(' ') {
@@ -392,10 +398,17 @@ impl WinHostHandle {
         let _ = pending.sender.send(result);
     }
 
-    fn fail_all(&self, message: &str) {
-        let Ok(mut guard) = self.inner.try_lock() else {
+    async fn fail_all(&self, message: &str) {
+        let generation = self.inner.lock().await.generation;
+        self.fail_generation(generation, message).await;
+    }
+
+    /// Tear down only if `generation` is still the live host (it may have been replaced).
+    async fn fail_generation(&self, generation: u64, message: &str) {
+        let mut guard = self.inner.lock().await;
+        if guard.generation != generation {
             return;
-        };
+        }
         guard.ready = false;
         if let Some(child) = guard.child.as_mut() {
             let _ = child.start_kill();
@@ -416,40 +429,37 @@ impl WinHostHandle {
             guard.pending.insert(id, Pending { sender: tx });
             id
         };
-        {
+        let written: Result<(), String> = async {
             let mut guard = self.inner.lock().await;
-            let child = guard
+            let stdin = guard
                 .child
                 .as_mut()
+                .and_then(|child| child.stdin.as_mut())
                 .ok_or_else(|| "win host unavailable".to_string())?;
-            let stdin = child
-                .stdin
-                .as_mut()
-                .ok_or_else(|| "win host stdin missing".to_string())?;
             stdin
                 .write_all(format!("{id} {cmd}\n").as_bytes())
                 .await
                 .map_err(|e| e.to_string())?;
-            stdin.flush().await.map_err(|e| e.to_string())?;
+            stdin.flush().await.map_err(|e| e.to_string())
+        }
+        .await;
+        if let Err(err) = written {
+            // Dead pipe: drop the host so the next request respawns it.
+            self.fail_all("win host write failed").await;
+            return Err(err);
         }
 
         match timeout(TokioDuration::from_millis(REQUEST_TIMEOUT_MS), rx).await {
             Ok(Ok(Ok(payload))) => Ok(payload),
             Ok(Ok(Err(err))) => Err(err),
             Ok(Err(_)) => {
-                self.fail_all("win host request cancelled");
+                self.fail_all("win host request cancelled").await;
                 Err("win host request cancelled".into())
             }
             Err(_) => {
-                self.fail_all("win host timeout");
+                self.fail_all("win host timeout").await;
                 Err("win host timeout".into())
             }
-        }
-    }
-
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
         }
     }
 }
