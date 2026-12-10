@@ -73,6 +73,8 @@ export function mountWidget(root: HTMLElement) {
   let skippedTimer = 0;
   let pendingMode: RecordingMode = "dictate";
   let session = 0;
+  // Id of the run being processed; cancel names it so the backend aborts that run only.
+  let processingRequestId = "";
   let playSound = false;
   const waveData = new Uint8Array(32);
 
@@ -177,6 +179,8 @@ export function mountWidget(root: HTMLElement) {
     const currentSession = session;
     const mode = pendingMode;
     const durationMs = Date.now() - recordStartedAt;
+    const requestId = crypto.randomUUID();
+    processingRequestId = requestId;
     stopWave();
     setState("processing");
     try {
@@ -190,7 +194,7 @@ export function mountWidget(root: HTMLElement) {
         return;
       }
       if (playSound) beep(440);
-      await window.typeless.runTranscription(buffer, mimeType, durationMs, mode);
+      await window.typeless.runTranscription(requestId, buffer, mimeType, durationMs, mode);
     } catch {
       if (currentSession === session) {
         recorder.cancel();
@@ -211,7 +215,7 @@ export function mountWidget(root: HTMLElement) {
     stopWave();
     recorder.cancel();
     if (processing) {
-      void window.typeless.cancelTranscription().catch(() => undefined).finally(() => {
+      void window.typeless.cancelTranscription(processingRequestId).catch(() => undefined).finally(() => {
         if (session === currentSession) setState('idle');
       });
     } else setState("idle");

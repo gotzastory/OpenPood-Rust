@@ -35,7 +35,8 @@ function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
 }
 
 export const typeless = {
-  cancelTranscription: (): Promise<void> => invoke("cancel_transcription"),
+  cancelTranscription: (requestId: string): Promise<void> =>
+    invoke("cancel_transcription", { requestId }),
   reportRecordingError: (): void => {
     void invoke("report_recording_error");
   },
@@ -50,6 +51,7 @@ export const typeless = {
   openMainWindow: (route = "/"): Promise<void> =>
     invoke("open_main_window", { route }),
   runTranscription: async (
+    requestId: string,
     buffer: ArrayBuffer,
     mimeType: string,
     durationMs: number,
@@ -57,6 +59,7 @@ export const typeless = {
   ): Promise<TranscribeResult> => {
     const audio = Array.from(new Uint8Array(buffer));
     return invoke("run_transcription", {
+      requestId,
       audio,
       mimeType,
       durationMs,

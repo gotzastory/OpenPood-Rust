@@ -91,10 +91,7 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
             recording,
             WidgetState::Starting | WidgetState::Processing
         )
-        || state
-            .active_transcriptions
-            .load(Ordering::SeqCst)
-            > 0
+        || state.runs.is_busy()
     {
         return;
     }

@@ -80,7 +80,8 @@ export interface AppProfile {
 }
 
 interface TypelessApi {
-  cancelTranscription(): Promise<void>;
+  /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
+  cancelTranscription(requestId: string): Promise<void>;
   reportRecordingError(): void;
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
@@ -91,6 +92,7 @@ interface TypelessApi {
   setSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
   openMainWindow(route?: string): Promise<void>;
   runTranscription(
+    requestId: string,
     buffer: ArrayBuffer,
     mimeType: string,
     durationMs: number,

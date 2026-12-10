@@ -1,6 +1,6 @@
 ---
 name: verify-cancel-paste
-description: TLA+ model check of OpenPood's promise that pressing Escape on a transcription means nothing gets pasted into the user's app. Use before merging any change to run_transcription / cancel_transcription (src-tauri/src/commands/transcription.rs), begin/end/cancel_transcription (src-tauri/src/app_state.rs), the abort checks in pipeline/mod.rs or windows_host/paste.rs, or finishRecording / cancelRecording in src/runtime/widget.ts.
+description: TLA+ model check of OpenPood's promise that pressing Escape on a transcription means nothing gets pasted into the user's app. Use before merging any change to run_transcription / cancel_transcription (src-tauri/src/commands/transcription.rs), RunSlots (src-tauri/src/app_state.rs), the abort checks in pipeline/mod.rs or windows_host/paste.rs, or finishRecording / cancelRecording in src/runtime/widget.ts.
 ---
 
 # verify-cancel-paste
@@ -17,12 +17,12 @@ description: TLA+ model check of OpenPood's promise that pressing Escape on a tr
 All files sit in this folder.
 
 - `CancelPaste.tla`: the model. Each action names the code it stands for.
-- `current.cfg`: the code as it is. Use this one for every check.
-- `fixed.cfg`: `FixRunIds = TRUE`, a candidate fix that is **not in the code**.
-  - The widget tags run and cancel with one request id.
-  - The backend remembers cancelled ids and checks its own id.
-  - The busy check and begin happen as one atomic step.
-- `fixed-broken.cfg`: the candidate fix with the abort check before Ctrl+V removed. It must fail. That proves the check can fail.
+- `current.cfg`: the code as it is (`FixRunIds = TRUE`). Use this one for every check.
+  - The widget tags run and cancel with one request id (`crypto.randomUUID()`).
+  - `RunSlots` keeps one abort flag per id. Whichever IPC call arrives first, run or cancel, creates it.
+  - `RunSlots::begin` does the busy check and begin as one `compare_exchange`.
+- `before-fix.cfg`: the code before that fix, with one shared flag that `begin_transcription` cleared. It must fail.
+- `no-late-check.cfg`: the current code with the abort check before Ctrl+V removed. It must fail. That proves the check can fail.
 - `view.mjs`: plain-English labels for charts and bug paths.
 
 ## Run
@@ -37,40 +37,34 @@ Expected results at the sync commit:
 
 | Config | Result |
 |---|---|
-| `current.cfg` | Both rules **break** (known findings below). Exit 1. |
-| `fixed.cfg` | Both rules hold. Exit 0. |
-| `fixed-broken.cfg` | `NoPasteAfterCancel` breaks. Exit 1. |
+| `current.cfg` | Both rules hold. Exit 0. |
+| `before-fix.cfg` | Both rules **break**. Exit 1. |
+| `no-late-check.cfg` | `NoPasteAfterCancel` breaks. Exit 1. |
 
-## Known findings (current code, sync commit)
+## Fixed findings
 
-**F1: a cancel is lost when Escape lands before the backend starts.** `NoPasteAfterCancel` breaks.
+**F1: a cancel was lost when Escape landed before the backend started.** It broke `NoPasteAfterCancel`.
 
-1. You stop recording. The widget calls `runTranscription` (widget.ts `finishRecording`). The audio travels as a JSON number array, so a long recording takes a while to cross IPC.
-2. You press Escape. The widget calls `cancel_transcription` (widget.ts `cancelRecording`).
-3. `run_transcription` passes its busy check, because `active_transcriptions == 0`.
-4. `cancel_transcription` sets `transcription_abort = true`. `active_transcriptions` is still 0, so it returns immediately and the pill goes idle.
-5. `begin_transcription` sets `transcription_abort = false` (app_state.rs). The cancel is gone.
-6. Both abort checks see false, and `paste_at_cursor` sends Ctrl+V. The cancelled text is pasted.
+1. You stop recording, and the widget calls `runTranscription`. The audio travels as a JSON number array, so a long recording takes a while to cross IPC.
+2. You press Escape, and the widget calls `cancel_transcription`.
+3. The old `cancel_transcription` set the shared `transcription_abort`. Nothing was running yet, so it returned at once and the pill went idle.
+4. The old `begin_transcription` then reset the shared flag to false. Both abort checks passed, and the cancelled text was pasted.
 
-Replayed live on 2026-12-10 at `f501e8d`: 10 of 10 attempts lost the cancel.
+Replay, before and after the fix, using the `verify-openpood` harness with its seeded, key-less profile. Calls are made from the `widget` page.
 
-- Setup: the `verify-openpood` harness with the seeded, key-less profile.
-- Each attempt, from the `widget` page: `invoke("run_transcription", {audio, mimeType: "audio/webm", durationMs: 2000})`, not awaited, then `invoke("cancel_transcription")` on the next tick. Audio sizes were 4,000 and 2,000,000 bytes.
-- Every run came back with the missing-API-key error from `transcribe_audio`, not `ยกเลิกการทำงานแล้ว`. So it got past the early abort check after the cancel had been sent.
-- In 9 of 10 attempts, `cancel_transcription` resolved first. The pill would have gone idle while the run kept going.
-- With a real key, the run would have gone on to paste.
+- **Before (`f501e8d`):** `invoke("run_transcription", ...)` not awaited, then `invoke("cancel_transcription")` on the next tick. 10 of 10 runs went on to the missing-API-key error instead of `ยกเลิกการทำงานแล้ว`.
+- **After, same request id:**
+  - Cancel sent strictly before the run: 10 of 10 cancelled.
+  - Racing, with 2,000,000-byte audio: 5 of 5 cancelled.
+  - Racing, with 4,000-byte audio: 3 of 5 cancelled. In the other 2, the cancel landed after the early check (inferred). With no key, the run fails before it reaches the late check.
+- **After, cancel with a different id:** the run went on 10 of 10, so a cancel only hits its own run.
 - Each failed run shows a Windows "ทำงานไม่สำเร็จ" toast.
 
-**F2: the busy check is not atomic.** Found by the model only, not replayed live. `OneAtATime` breaks.
-
-- The check (`active_transcriptions > 0`) and `begin_transcription` are separate steps.
-- After F1's early cancel return, you can record again. Both runs then pass the check before either one begins, and both run and paste.
-
-Do not change product code to make these pass unless the user asks. `fixed.cfg` shows one design that satisfies both rules.
+**F2: the busy check was not atomic.** It broke `OneAtATime`. This was found by the model only. `RunSlots::begin` now takes the slot with one `compare_exchange`.
 
 ## Telling a real bug from a modeling error
 
-A new break on `current.cfg`, or any break on `fixed.cfg`, means one of two things: the code changed, or the model is wrong.
+Any break on `current.cfg` means one of two things: the code changed, or the model is wrong.
 
 1. Replay the path one step at a time against the code. Use the file and function named in the comment next to each action in `CancelPaste.tla`.
 2. If every step can happen in the code, it is a bug. Report it with the numbered path in the code's words.
@@ -84,6 +78,7 @@ A new break on `current.cfg`, or any break on `fixed.cfg`, means one of two thin
 - Rule 1 only counts a cancel whose backend flag is set while the run has not yet passed the abort check before Ctrl+V. A cancel that lands after that check, during `send_ctrl_v`, cannot stop the paste, and the model does not claim it can.
 - Left out:
   - Escape during `starting` or `recording`, where there is no backend work.
+  - A cancel sent while `recorder.stop()` is still pending. The widget names an id that never reaches the backend, and the model sends no cancel there.
   - Provider-level abort checks in `pipeline/provider.rs`, which are the same flag as the early check.
   - Clipboard restore correctness.
   - Hotkey registration.
@@ -97,13 +92,13 @@ A new break on `current.cfg`, or any break on `fixed.cfg`, means one of two thin
 |---|---|
 | `StopRecording`, `InvokeRun`, `RunReplies` | `src/runtime/widget.ts` `finishRecording` |
 | `PressEscape`, `CancelReplies` | `src/runtime/widget.ts` `cancelRecording` |
-| `BusyCheck`, `Begin`, `End` | `src-tauri/src/commands/transcription.rs` `run_transcription`; `src-tauri/src/app_state.rs` `begin_transcription`, `end_transcription` |
-| `SetAbort`, `WaitIdle` | `src-tauri/src/commands/transcription.rs` `cancel_transcription`; `src-tauri/src/app_state.rs` `cancel_transcription` |
+| `BusyCheck`, `Begin`, `End` | `src-tauri/src/commands/transcription.rs` `run_transcription`; `src-tauri/src/app_state.rs` `RunSlots::begin`, `RunSlots::end` |
+| `SetAbort`, `WaitIdle` | `src-tauri/src/commands/transcription.rs` `cancel_transcription`; `src-tauri/src/app_state.rs` `RunSlots::cancel`, `RunSlots::is_busy` |
 | `EarlyCheck` | `src-tauri/src/pipeline/mod.rs` `run_transcription` (first `abort.load`) |
 | `LateCheck`, `Paste` | `src-tauri/src/windows_host/paste.rs` `paste_at_cursor` (`abort.load` before `send_ctrl_v`) |
 
-**Sync commit: `f501e8d`.** The model was last confirmed against this commit.
+**Sync commit: `0b5a186`.** The model was last confirmed against this commit.
 
-- Before you trust a result, run `git diff f501e8d -- src/runtime/widget.ts src-tauri/src/commands/transcription.rs src-tauri/src/app_state.rs src-tauri/src/pipeline/mod.rs src-tauri/src/windows_host/paste.rs`.
+- Before you trust a result, run `git diff 0b5a186 -- src/runtime/widget.ts src-tauri/src/commands/transcription.rs src-tauri/src/app_state.rs src-tauri/src/pipeline/mod.rs src-tauri/src/windows_host/paste.rs`.
 - If that diff touches any function in the table, re-read it and update the model.
 - Move the sync commit forward only after you confirm that the model matches the code at the new commit.
