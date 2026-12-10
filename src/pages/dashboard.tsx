@@ -149,6 +149,7 @@ export function DashboardPage() {
           context: { sidebarCollapsed: collapsed, theme, route: navigation.route },
           onAction: onMenuAction,
         }}
+        sidebar={{ collapsed, controls: SIDEBAR_ID, onToggle: onToggleSidebar }}
       />
       <div className="flex min-h-0 flex-1">
       {/* Quiet sidebar (Figma Desktop): same tone as the page, so the content cards lead.

@@ -447,10 +447,32 @@
     flex-shrink: 0;
   }
 
-  .dashboard-scrollbar {
-    scrollbar-color: color-mix(in oklab, var(--color-base-content) 18%, transparent)
-      transparent;
-    scrollbar-width: thin;
+  /* WebView2 is Chromium: ::-webkit-scrollbar allows a rounded, hover-aware thumb
+     (scrollbar-color would override these pseudo-elements, so it is not set). */
+  .dashboard-scrollbar::-webkit-scrollbar {
+    width: 12px;
+  }
+  .dashboard-scrollbar::-webkit-scrollbar-track,
+  .dashboard-scrollbar::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  .dashboard-scrollbar::-webkit-scrollbar-button {
+    display: none;
+  }
+  /* Transparent border + padding-box clip draws a 4px pill inside a 12px hit area. */
+  .dashboard-scrollbar::-webkit-scrollbar-thumb {
+    min-height: 48px;
+    border: 4px solid transparent;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--color-base-content) 16%, transparent) padding-box;
+  }
+  .dashboard-scrollbar::-webkit-scrollbar-thumb:hover {
+    border-width: 3px;
+    background-color: color-mix(in oklab, var(--color-base-content) 32%, transparent);
+  }
+  .dashboard-scrollbar::-webkit-scrollbar-thumb:active {
+    border-width: 3px;
+    background-color: var(--color-primary);
   }
 
 }

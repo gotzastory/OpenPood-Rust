@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { windowControls } from "../lib/windowControls";
 import type { AppMenuAction, AppMenuContext } from "../lib/appMenu";
 import { AppMenu } from "./AppMenu";
+import { icons } from "../lib/icons";
 import "../styles/titlebar.css";
 
 // Custom title bar (Figma Desktop, option A): 40px strip above the sidebar
@@ -25,13 +26,15 @@ interface TitleBarProps {
     context: Omit<AppMenuContext, "editable" | "hasSelection" | "maximized">;
     onAction: (action: AppMenuAction) => void;
   };
+  /** Sidebar toggle next to the menu button; `controls` is the sidebar's id. */
+  sidebar?: { collapsed: boolean; controls: string; onToggle: () => void };
 }
 
 function Glyph({ svg }: { svg: string }) {
   return <span className="titlebar-glyph" dangerouslySetInnerHTML={{ __html: svg }} />;
 }
 
-export function TitleBar({ menu }: TitleBarProps) {
+export function TitleBar({ menu, sidebar }: TitleBarProps) {
   const [maximized, setMaximized] = useState(false);
   const [active, setActive] = useState(true);
 
@@ -74,6 +77,19 @@ export function TitleBar({ menu }: TitleBarProps) {
             else menu.onAction(action);
           }}
         />
+      )}
+      {sidebar && (
+        <button
+          type="button"
+          className="titlebar-btn titlebar-menu titlebar-sidebar"
+          aria-label={sidebar.collapsed ? "ขยายแถบด้านข้าง" : "ยุบแถบด้านข้าง"}
+          title={sidebar.collapsed ? "ขยายแถบด้านข้าง" : "ยุบแถบด้านข้าง"}
+          aria-expanded={!sidebar.collapsed}
+          aria-controls={sidebar.controls}
+          onClick={sidebar.onToggle}
+        >
+          <Glyph svg={icons.panelLeft} />
+        </button>
       )}
       <div className={`titlebar-brand${menu ? "" : " titlebar-brand-solo"}`}>
         <img src="./brand/openpood-symbol.png" alt="" aria-hidden="true" width={16} height={16} />

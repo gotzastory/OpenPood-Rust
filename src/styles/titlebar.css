@@ -66,6 +66,10 @@
   width: 40px;
   color: var(--color-secondary);
 }
+.titlebar-sidebar .icon {
+  width: 16px;
+  height: 16px;
+}
 .titlebar-ctl {
   width: 46px;
 }

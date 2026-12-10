@@ -70,6 +70,8 @@ describe("resolveInitialTheme", () => {
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('data-collapsed="false"');
+    expect(html).toContain('aria-label="ยุบแถบด้านข้าง"');
+    expect(html).toContain('aria-controls="dashboard-sidebar"');
   });
 
   it("starts as an icon rail in a narrow window, labels kept for screen readers", () => {
