@@ -87,7 +87,8 @@ switch ($Action) {
     if (Test-Path $PidFile) {
       $launcher = Get-Content $PidFile
       # /T kills the tree we started: cmd -> npm -> tauri cli -> cargo/vite -> openpood.exe.
-      taskkill /T /F /PID $launcher 2>$null | Out-Null
+      # Through cmd: the launcher is gone if the app quit itself, and taskkill's stderr would trip ErrorActionPreference=Stop.
+      cmd /c "taskkill /T /F /PID $launcher >nul 2>&1"
       Start-Sleep 2
       # openpood.exe can outlive the tree (re-parented); only kill this checkout's build.
       Get-Process openpood -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Repo*" } | Stop-Process -Force
