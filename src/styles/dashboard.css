@@ -356,6 +356,16 @@
 .dashboard-shell .settings-secret-field > input:focus-visible {
   outline: none;
 }
+/* Collapsible Cloud API card in Local Whisper mode. */
+.dashboard-shell .settings-cloud-details > summary::-webkit-details-marker {
+  display: none;
+}
+.dashboard-shell .settings-cloud-details[open] .settings-details-chevron {
+  transform: rotate(90deg);
+}
+.dashboard-shell .stt-engine-option {
+  cursor: pointer;
+}
 
 /* History "ล้างประวัติ" (Figma Hi1) and the pager buttons: outlined neutral
    buttons, 38px tall, 8px radius. */

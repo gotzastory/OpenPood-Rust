@@ -6,6 +6,9 @@ import type {
   CorrectionRule,
   HistoryEntry,
   HistoryStats,
+  LocalModelInfo,
+  LocalModelProgress,
+  LocalRuntimeInfo,
   RecordingMode,
   TranscribeResult,
   UsageResult,
@@ -84,6 +87,18 @@ export const typeless = {
     invoke("upsert_app_profile", { profile }),
   deleteAppProfile: (processName: string): Promise<AppProfile[]> =>
     invoke("delete_app_profile", { processName }),
+  listLocalModels: (): Promise<LocalModelInfo[]> => invoke("list_local_models"),
+  downloadLocalModel: (modelId: string): Promise<LocalModelInfo> =>
+    invoke("download_local_model", { modelId }),
+  cancelLocalModelDownload: (modelId: string): Promise<boolean> =>
+    invoke("cancel_local_model_download", { modelId }),
+  deleteLocalModel: (modelId: string): Promise<void> =>
+    invoke("delete_local_model", { modelId }),
+  unloadLocalModel: (): Promise<boolean> => invoke("unload_local_model"),
+  getLocalRuntimeInfo: (): Promise<LocalRuntimeInfo> =>
+    invoke("get_local_runtime_info"),
+  onLocalModelProgress: (callback: (progress: LocalModelProgress) => void) =>
+    onEvent<LocalModelProgress>("local-model:progress", callback),
 };
 
 export type TypelessApi = typeof typeless;

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { UpdatePanel } from '../components/UpdatePanel';
 import { HotkeyBadges, HotkeyModal } from "../components/HotkeyModal";
+import { LocalModelManager } from "../components/LocalModelManager";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices } from "../lib/micDevices";
-import type { AppSettings } from "../types";
+import type { AppSettings, ComputeDevice, SttEngine } from "../types";
 import { ELEVENLABS_STT_ONLY_MESSAGE, isElevenLabsProvider } from "../lib/elevenlabs";
 import {
   GEMINI_MODELS,
@@ -38,7 +39,13 @@ export type SettingsForm = Pick<
   | "playSound"
   | "launchAtStartup"
   | "saveHistory"
-> & { apiKey: string; hasApiKey: boolean };
+> & {
+  apiKey: string;
+  hasApiKey: boolean;
+  sttEngine: SttEngine;
+  localModelId: string;
+  localComputeDevice: ComputeDevice;
+};
 
 const PROVIDER_PRESETS: Record<
   Exclude<ProviderKey, "custom">,
@@ -93,6 +100,9 @@ function initialForm(settings: AppSettings): SettingsForm {
     playSound: settings.playSound,
     launchAtStartup: settings.launchAtStartup,
     saveHistory: settings.saveHistory,
+    sttEngine: settings.sttEngine ?? "cloud",
+    localModelId: settings.localModelId ?? "large-v3-turbo-q5_0",
+    localComputeDevice: settings.localComputeDevice ?? "auto",
   };
 }
 
@@ -188,6 +198,9 @@ export function SettingsPage() {
         playSound: form.playSound,
         launchAtStartup: form.launchAtStartup,
         saveHistory: form.saveHistory,
+        sttEngine: form.sttEngine,
+        localModelId: form.localModelId,
+        localComputeDevice: form.localComputeDevice,
       });
       setForm(initialForm(next));
       setSavedForm(initialForm(next));
@@ -223,98 +236,87 @@ export function SettingsPage() {
   }
 
   const models = provider === "custom" ? [] : PROVIDER_PRESETS[provider].models;
-  const sttOnly = isElevenLabsProvider(form);
+  const isLocal = form.sttEngine === "local";
+  const sttOnly = !isLocal && isElevenLabsProvider(form);
+  const hasAnyApiKey = form.hasApiKey || Boolean(form.apiKey.trim());
+  const localWithoutApiKey = isLocal && !hasAnyApiKey;
   const dirty = isSettingsDirty(form, savedForm);
 
-  return (
-    <div className="settings-page mx-auto w-full">
-      <header className="mb-5">
-        <h1 className="text-3xl font-semibold tracking-tight">การตั้งค่า</h1>
-        <p className="mt-1 text-sm text-secondary">
-          {/* Matches the Rust store: config.json in the app data folder, API key sealed with DPAPI (src-tauri/src/crypto.rs). */}
-          ค่าทั้งหมดเก็บเป็น JSON ในเครื่อง · API Key เข้ารหัสด้วย Windows DPAPI
-        </p>
-      </header>
-
-      <div className="settings-columns">
-        {/* Figma Settings: left = provider + shortcuts, right = output + devices + update. */}
-        <div className="settings-columns-main">
-        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title" aria-describedby="provider-subtitle">
-          <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
-          <p id="provider-subtitle" className="settings-card-subtitle">
-            เลือก provider แล้วแอปจะเติม Base URL และ model ให้อัตโนมัติ
-          </p>
-          <label className={FIELD_LABEL} htmlFor="settings-provider">ผู้ให้บริการ</label>
-          <select
-            id="settings-provider"
-            className={FIELD_SELECT}
-            value={provider}
-            onChange={(event) => changeProvider(event.target.value as ProviderKey)}
+  const cloudProviderFields = (
+    <>
+      <label className={FIELD_LABEL} htmlFor="settings-provider">ผู้ให้บริการ</label>
+      <select
+        id="settings-provider"
+        className={FIELD_SELECT}
+        value={provider}
+        onChange={(event) => changeProvider(event.target.value as ProviderKey)}
+      >
+        <option value="openai">OpenAI (api.openai.com)</option>
+        <option value="openrouter">OpenRouter (openrouter.ai)</option>
+        <option value="gemini">Gemini (Google AI Studio)</option>
+        {!isLocal && <option value="elevenlabs">ElevenLabs (Speech to Text)</option>}
+        <option value="custom">กำหนดเอง</option>
+      </select>
+      <label className={FIELD_LABEL} htmlFor="settings-api-key">API Key</label>
+      {/* The saved key never comes back from the backend, so the show/hide
+          button appears only while the field holds a newly typed key. */}
+      <div className={`${FIELD_INPUT} settings-secret-field pr-1`}>
+        <input
+          id="settings-api-key"
+          className="grow"
+          type={showApiKey ? "text" : "password"}
+          value={form.apiKey}
+          autoComplete="off"
+          spellCheck={false}
+          aria-describedby="settings-api-key-hint"
+          onChange={(event) => {
+            update("apiKey", event.target.value);
+            if (!event.target.value) setShowApiKey(false);
+          }}
+          placeholder={
+            form.hasApiKey
+              ? "•••• บันทึกไว้แล้ว — พิมพ์ใหม่เพื่อเปลี่ยน"
+              : provider === "gemini"
+                ? "AIza..."
+                : sttOnly ? "ElevenLabs API key"
+                : "sk-..."
+          }
+        />
+        {form.apiKey && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-xs btn-square"
+            aria-label={showApiKey ? "ซ่อน API Key" : "แสดง API Key"}
+            aria-pressed={showApiKey}
+            aria-controls="settings-api-key"
+            onClick={() => setShowApiKey((current) => !current)}
           >
-            <option value="openai">OpenAI (api.openai.com)</option>
-            <option value="openrouter">OpenRouter (openrouter.ai)</option>
-            <option value="gemini">Gemini (Google AI Studio)</option>
-            <option value="elevenlabs">ElevenLabs (Speech to Text)</option>
-            <option value="custom">กำหนดเอง</option>
-          </select>
-          <label className={FIELD_LABEL} htmlFor="settings-api-key">API Key</label>
-          {/* The saved key never comes back from the backend, so the show/hide
-              button appears only while the field holds a newly typed key. */}
-          <div className={`${FIELD_INPUT} settings-secret-field pr-1`}>
-            <input
-              id="settings-api-key"
-              className="grow"
-              type={showApiKey ? "text" : "password"}
-              value={form.apiKey}
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby="settings-api-key-hint"
-              onChange={(event) => {
-                update("apiKey", event.target.value);
-                if (!event.target.value) setShowApiKey(false);
-              }}
-              placeholder={
-                form.hasApiKey
-                  ? "•••• บันทึกไว้แล้ว — พิมพ์ใหม่เพื่อเปลี่ยน"
-                  : provider === "gemini"
-                    ? "AIza..."
-                    : sttOnly ? "ElevenLabs API key"
-                    : "sk-..."
-              }
-            />
-            {form.apiKey && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs btn-square"
-                aria-label={showApiKey ? "ซ่อน API Key" : "แสดง API Key"}
-                aria-pressed={showApiKey}
-                aria-controls="settings-api-key"
-                onClick={() => setShowApiKey((current) => !current)}
-              >
-                <Icon svg={showApiKey ? icons.eyeOff : icons.eye} />
-              </button>
-            )}
-          </div>
-          <p id="settings-api-key-hint" className="text-xs text-secondary">
-            คีย์ที่บันทึกไว้จะไม่ถูกส่งกลับมาแสดงในฟอร์ม
-          </p>
-          <label className={FIELD_LABEL} htmlFor="settings-base-url">API Base URL</label>
-          {/* Read-only (not disabled) for a preset provider: it looks like a normal
-              field and can still be selected and copied; the hint says why it is locked. */}
-          <input
-            id="settings-base-url"
-            className={FIELD_INPUT}
-            type="text"
-            value={form.apiBaseUrl}
-            readOnly={provider !== "custom"}
-            aria-describedby={provider !== "custom" ? "settings-base-url-hint" : undefined}
-            onChange={(event) => update("apiBaseUrl", event.target.value)}
-          />
-          {provider !== "custom" && (
-            <p id="settings-base-url-hint" className="text-xs text-secondary">
-              ล็อกตามผู้ให้บริการ · เลือก “กำหนดเอง” เพื่อแก้ไข
-            </p>
-          )}
+            <Icon svg={showApiKey ? icons.eyeOff : icons.eye} />
+          </button>
+        )}
+      </div>
+      <p id="settings-api-key-hint" className="text-xs text-secondary">
+        คีย์ที่บันทึกไว้จะไม่ถูกส่งกลับมาแสดงในฟอร์ม
+      </p>
+      <label className={FIELD_LABEL} htmlFor="settings-base-url">API Base URL</label>
+      {/* Read-only (not disabled) for a preset provider: it looks like a normal
+          field and can still be selected and copied; the hint says why it is locked. */}
+      <input
+        id="settings-base-url"
+        className={FIELD_INPUT}
+        type="text"
+        value={form.apiBaseUrl}
+        readOnly={provider !== "custom"}
+        aria-describedby={provider !== "custom" ? "settings-base-url-hint" : undefined}
+        onChange={(event) => update("apiBaseUrl", event.target.value)}
+      />
+      {provider !== "custom" && (
+        <p id="settings-base-url-hint" className="text-xs text-secondary">
+          ล็อกตามผู้ให้บริการ · เลือก “กำหนดเอง” เพื่อแก้ไข
+        </p>
+      )}
+      {!isLocal && (
+        <>
           <label className={FIELD_LABEL} htmlFor="settings-model">Model</label>
           {provider === "custom" ? (
             <input
@@ -337,7 +339,76 @@ export function SettingsPage() {
               ))}
             </select>
           )}
-          <label className={FIELD_LABEL} htmlFor="settings-language">ภาษา</label>
+        </>
+      )}
+      {sttOnly && (
+        <div role="status" className="alert alert-info alert-soft mt-2 text-sm">
+          {ELEVENLABS_STT_ONLY_MESSAGE} · Dictionary ใช้กฎแก้คำในเครื่อง; ยังไม่ส่งคำศัพท์เป็น keyterms
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div className="settings-page mx-auto w-full">
+      <header className="mb-5">
+        <h1 className="text-3xl font-semibold tracking-tight">การตั้งค่า</h1>
+        <p className="mt-1 text-sm text-secondary">
+          {/* Matches the Rust store: config.json in the app data folder, API key sealed with DPAPI (src-tauri/src/crypto.rs). */}
+          ค่าทั้งหมดเก็บเป็น JSON ในเครื่อง · API Key เข้ารหัสด้วย Windows DPAPI
+        </p>
+      </header>
+
+      <div className="settings-columns">
+        {/* Figma Settings: left = engine + provider/local models + shortcuts, right = output + devices + update. */}
+        <div className="settings-columns-main">
+        <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="stt-engine-title">
+          <legend id="stt-engine-title" className="fieldset-legend text-base font-semibold">โหมดถอดเสียง (STT Engine)</legend>
+          <div
+            role="radiogroup"
+            aria-labelledby="stt-engine-title"
+            className="grid grid-cols-2 gap-1 rounded-xl bg-base-200 p-1"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isLocal}
+              className={`stt-engine-option flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                !isLocal
+                  ? "border-base-300 bg-base-100 font-medium text-base-content shadow-xs"
+                  : "border-transparent text-secondary hover:text-base-content"
+              }`}
+              onClick={() => update("sttEngine", "cloud")}
+            >
+              <span className="flex items-center gap-1.5 text-sm">
+                <Icon svg={icons.zap} />
+                <span>Cloud API</span>
+              </span>
+              <span className="text-xs font-normal text-secondary">
+                เร็ว ไม่กินเครื่อง (ใช้ API Key)
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isLocal}
+              className={`stt-engine-option flex flex-col items-start gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors ${
+                isLocal
+                  ? "border-base-300 bg-base-100 font-medium text-base-content shadow-xs"
+                  : "border-transparent text-secondary hover:text-base-content"
+              }`}
+              onClick={() => update("sttEngine", "local")}
+            >
+              <span className="flex items-center gap-1.5 text-sm">
+                <Icon svg={icons.lock} />
+                <span>Local Whisper (ออฟไลน์)</span>
+              </span>
+              <span className="text-xs font-normal text-secondary">
+                ฟรี ปลอดภัย ไม่ต้องต่อเน็ต
+              </span>
+            </button>
+          </div>
+          <label className={`${FIELD_LABEL} mt-3`} htmlFor="settings-language">ภาษา</label>
           <select
             id="settings-language"
             className={FIELD_SELECT}
@@ -351,12 +422,51 @@ export function SettingsPage() {
           <p className="label px-0 text-xs font-normal text-secondary">
             โหมดแนะนำช่วยรองรับคำพูดหลายภาษา หากพูดภาษาเดียวเป็นหลัก ให้เลือกภาษานั้นเพื่อช่วยความแม่นยำ
           </p>
-          {sttOnly && (
-            <div role="status" className="alert alert-info alert-soft mt-2 text-sm">
-              {ELEVENLABS_STT_ONLY_MESSAGE} · Dictionary ใช้กฎแก้คำในเครื่อง; ยังไม่ส่งคำศัพท์เป็น keyterms
-            </div>
-          )}
         </fieldset>
+
+        {isLocal ? (
+          <>
+            <LocalModelManager
+              computeDevice={form.localComputeDevice}
+              selectedModelId={form.localModelId}
+              onChangeComputeDevice={(device) => update("localComputeDevice", device)}
+              onSelectModel={(modelId) => update("localModelId", modelId)}
+            />
+            <details className="settings-cloud-details rounded-2xl border border-base-300 bg-base-100 p-5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-base font-semibold">
+                <span className="flex items-center gap-2">
+                  <span className="settings-details-chevron inline-flex transition-transform">
+                    <Icon svg={icons.chevronRight} />
+                  </span>
+                  <span>Cloud API (เสริมสำหรับ AI Polish / Translate)</span>
+                </span>
+                <span
+                  className={
+                    hasAnyApiKey
+                      ? "badge badge-success badge-soft badge-sm shrink-0"
+                      : "badge badge-ghost badge-sm shrink-0"
+                  }
+                >
+                  {hasAnyApiKey ? "ตั้งค่าคีย์แล้ว" : "ยังไม่ใส่คีย์ (Dictate ยังใช้ได้)"}
+                </span>
+              </summary>
+              <p className="mt-1 text-xs text-secondary">
+                ไม่บังคับสำหรับ Dictate ออฟไลน์ · ใส่เฉพาะเมื่อต้องการใช้ AI เกลาคำหรือแปลภาษา
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                {cloudProviderFields}
+              </div>
+            </details>
+          </>
+        ) : (
+          <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title" aria-describedby="provider-subtitle">
+            <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
+            <p id="provider-subtitle" className="settings-card-subtitle">
+              เลือก provider แล้วแอปจะเติม Base URL และ model ให้อัตโนมัติ
+            </p>
+            {cloudProviderFields}
+          </fieldset>
+        )}
 
         <section className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="shortcuts-title" aria-describedby="shortcuts-subtitle">
           <h2 id="shortcuts-title" className="fieldset-legend text-base font-semibold">ปุ่มลัด</h2>
@@ -392,6 +502,11 @@ export function SettingsPage() {
           <p id="output-subtitle" className="settings-card-subtitle">
             AI polish และ Translate ใช้ chat model (ElevenLabs ใช้ได้เฉพาะ Dictate)
           </p>
+          {localWithoutApiKey && (
+            <div role="status" className="alert alert-info alert-soft mb-2 px-3 py-2 text-xs">
+              โหมด Local ใช้งาน Dictate ออฟไลน์ได้ทันทีโดยไม่ต้องใช้ API Key · หากต้องการให้ AI เกลาคำหรือแปลภาษา กรุณาใส่คีย์ในหัวข้อ Cloud API
+            </div>
+          )}
           <label className={FIELD_LABEL} htmlFor="settings-translate">แปลเป็นภาษา (โหมด Translate)</label>
           <select
             id="settings-translate"
@@ -417,6 +532,11 @@ export function SettingsPage() {
             disabled={sttOnly}
             onChange={(value) => update("aiPolishEnabled", value)}
           />
+          {localWithoutApiKey && form.aiPolishEnabled && (
+            <p className="mt-1 text-xs text-warning">
+              จะข้ามขั้นตอนเกลาคำอัตโนมัติจนกว่าจะใส่ API Key
+            </p>
+          )}
           <label className={FIELD_LABEL} htmlFor="settings-chat-model">Chat model (ใช้กับ AI polish และ Translate)</label>
           <input
             id="settings-chat-model"

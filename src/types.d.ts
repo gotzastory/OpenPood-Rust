@@ -1,5 +1,46 @@
 import type { UpdateStatus } from './lib/updateTypes';
 
+export type SttEngine = "cloud" | "local";
+
+export type ComputeDevice = "auto" | "gpu" | "cpu";
+
+export interface LocalModelInfo {
+  id: string;
+  filename: string;
+  label: string;
+  description: string;
+  sizeBytes: number;
+  ramMb: number;
+  recommended: boolean;
+  installed: boolean;
+  downloading: boolean;
+  partialBytes: number;
+  filePath?: string;
+}
+
+export type LocalModelProgressState =
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "cancelled"
+  | "error";
+
+export interface LocalModelProgress {
+  modelId: string;
+  state: LocalModelProgressState;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
+  error?: string;
+}
+
+export interface LocalRuntimeInfo {
+  compiledWithVulkan: boolean;
+  activeBackend?: string;
+  loadedModelId?: string;
+  fallbackReason?: string;
+}
+
 export interface AppSettings {
   apiKey: string;
   /** Always true on reads: the main process redacts apiKey to '' and reports
@@ -21,9 +62,9 @@ export interface AppSettings {
   translateTargetLang: string;
   /** When false, new transcripts are not written to history. Existing entries stay until cleared. */
   saveHistory: boolean;
-  sttEngine?: 'cloud' | 'local';
+  sttEngine?: SttEngine;
   localModelId?: string;
-  localComputeDevice?: 'auto' | 'gpu' | 'cpu';
+  localComputeDevice?: ComputeDevice;
   localIdleUnloadSec?: number;
 }
 
@@ -126,6 +167,13 @@ interface TypelessApi {
   listAppProfiles(): Promise<AppProfile[]>;
   upsertAppProfile(profile: AppProfile): Promise<AppProfile[]>;
   deleteAppProfile(processName: string): Promise<AppProfile[]>;
+  listLocalModels(): Promise<LocalModelInfo[]>;
+  downloadLocalModel(modelId: string): Promise<LocalModelInfo>;
+  cancelLocalModelDownload(modelId: string): Promise<boolean>;
+  deleteLocalModel(modelId: string): Promise<void>;
+  unloadLocalModel(): Promise<boolean>;
+  getLocalRuntimeInfo(): Promise<LocalRuntimeInfo>;
+  onLocalModelProgress(callback: (progress: LocalModelProgress) => void): () => void;
 }
 
 declare global {
