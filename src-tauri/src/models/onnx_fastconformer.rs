@@ -664,25 +664,30 @@ fn skip_pb_field(buf: &[u8], pos: &mut usize, wire_type: u64) -> Result<(), Stri
             Ok(())
         }
         1 => {
-            if *pos + 8 > buf.len() {
-                return Err("ข้อมูล tokenizer.model ไม่สมบูรณ์ (fixed64)".to_string());
-            }
-            *pos += 8;
+            let end = pos
+                .checked_add(8)
+                .filter(|&e| e <= buf.len())
+                .ok_or_else(|| "ข้อมูล tokenizer.model ไม่สมบูรณ์ (fixed64)".to_string())?;
+            *pos = end;
             Ok(())
         }
         2 => {
-            let len = read_varint(buf, pos)? as usize;
-            if *pos + len > buf.len() {
-                return Err("ข้อมูล tokenizer.model ไม่สมบูรณ์ (length-delimited)".to_string());
-            }
-            *pos += len;
+            let raw_len = read_varint(buf, pos)?;
+            let len = usize::try_from(raw_len)
+                .map_err(|_| "ความยาวฟิลด์ใน tokenizer.model เกินขอบเขต".to_string())?;
+            let end = pos
+                .checked_add(len)
+                .filter(|&e| e <= buf.len())
+                .ok_or_else(|| "ข้อมูล tokenizer.model ไม่สมบูรณ์ (length-delimited)".to_string())?;
+            *pos = end;
             Ok(())
         }
         5 => {
-            if *pos + 4 > buf.len() {
-                return Err("ข้อมูล tokenizer.model ไม่สมบูรณ์ (fixed32)".to_string());
-            }
-            *pos += 4;
+            let end = pos
+                .checked_add(4)
+                .filter(|&e| e <= buf.len())
+                .ok_or_else(|| "ข้อมูล tokenizer.model ไม่สมบูรณ์ (fixed32)".to_string())?;
+            *pos = end;
             Ok(())
         }
         _ => Err(format!(
@@ -701,12 +706,15 @@ pub fn parse_spm_pieces(data: &[u8]) -> Result<Vec<String>, String> {
         let field_num = tag >> 3;
         let wire_type = tag & 0x7;
         if field_num == 1 && wire_type == 2 {
-            let len = read_varint(data, &mut pos)? as usize;
-            if pos + len > data.len() {
-                return Err("ข้อมูล piece ใน tokenizer.model เกินขอบเขต".to_string());
-            }
-            let chunk = &data[pos..pos + len];
-            pos += len;
+            let raw_len = read_varint(data, &mut pos)?;
+            let len = usize::try_from(raw_len)
+                .map_err(|_| "ความยาว piece ใน tokenizer.model เกินขอบเขต".to_string())?;
+            let end = pos
+                .checked_add(len)
+                .filter(|&e| e <= data.len())
+                .ok_or_else(|| "ข้อมูล piece ใน tokenizer.model เกินขอบเขต".to_string())?;
+            let chunk = &data[pos..end];
+            pos = end;
 
             let mut piece_str = String::new();
             let mut p = 0usize;
@@ -715,12 +723,15 @@ pub fn parse_spm_pieces(data: &[u8]) -> Result<Vec<String>, String> {
                 let pfield = ptag >> 3;
                 let pwire = ptag & 0x7;
                 if pfield == 1 && pwire == 2 {
-                    let plen = read_varint(chunk, &mut p)? as usize;
-                    if p + plen > chunk.len() {
-                        return Err("ข้อมูล string ใน tokenizer.model เกินขอบเขต".to_string());
-                    }
-                    piece_str = String::from_utf8_lossy(&chunk[p..p + plen]).into_owned();
-                    p += plen;
+                    let raw_plen = read_varint(chunk, &mut p)?;
+                    let plen = usize::try_from(raw_plen)
+                        .map_err(|_| "ความยาว string ใน tokenizer.model เกินขอบเขต".to_string())?;
+                    let pend = p
+                        .checked_add(plen)
+                        .filter(|&e| e <= chunk.len())
+                        .ok_or_else(|| "ข้อมูล string ใน tokenizer.model เกินขอบเขต".to_string())?;
+                    piece_str = String::from_utf8_lossy(&chunk[p..pend]).into_owned();
+                    p = pend;
                 } else {
                     skip_pb_field(chunk, &mut p, pwire)?;
                 }
@@ -733,19 +744,41 @@ pub fn parse_spm_pieces(data: &[u8]) -> Result<Vec<String>, String> {
     Ok(pieces)
 }
 
-/// Decodes SentencePiece token IDs into clean UTF-8 text (replaces `▁` with space and trims).
+fn parse_spm_byte_token(piece: &str) -> Option<u8> {
+    let inner = piece.strip_prefix("<0x")?.strip_suffix('>')?;
+    if inner.len() != 2 {
+        return None;
+    }
+    u8::from_str_radix(inner, 16).ok()
+}
+
+/// Decodes SentencePiece token IDs into clean UTF-8 text (supports `<0xNN>` byte fallback,
+/// skips control tokens, replaces `▁` with space, and trims).
 pub fn decode_spm_tokens(token_ids: &[usize], pieces: &[String]) -> String {
     if token_ids.is_empty() {
         return String::new();
     }
     let mut out = String::new();
+    let mut byte_buf: Vec<u8> = Vec::new();
     for &id in token_ids {
-        if let Some(piece) = pieces.get(id) {
-            if piece == "<unk>" || piece == "<s>" || piece == "</s>" || piece == "<pad>" {
-                continue;
-            }
-            out.push_str(piece);
+        let Some(piece) = pieces.get(id) else {
+            continue;
+        };
+        if piece == "<unk>" || piece == "<s>" || piece == "</s>" || piece == "<pad>" {
+            continue;
         }
+        if let Some(byte) = parse_spm_byte_token(piece) {
+            byte_buf.push(byte);
+            continue;
+        }
+        if !byte_buf.is_empty() {
+            out.push_str(&String::from_utf8_lossy(&byte_buf));
+            byte_buf.clear();
+        }
+        out.push_str(piece);
+    }
+    if !byte_buf.is_empty() {
+        out.push_str(&String::from_utf8_lossy(&byte_buf));
     }
     out.replace('▁', " ").trim().to_string()
 }

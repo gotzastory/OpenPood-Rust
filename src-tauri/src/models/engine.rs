@@ -12,6 +12,7 @@ use super::catalog::{find_model, EngineKind};
 use super::manager::ModelManager;
 use super::onnx_fastconformer::FastConformerSessions;
 use super::onnx_paxa::PaxaSessions;
+use super::onnx_visai::VisaiSessions;
 use crate::storage::settings::ComputeDevice;
 
 pub(crate) fn resolve_inference_language(
@@ -467,6 +468,50 @@ impl LocalSttBackend for OnnxEngine {
                 .await
                 .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
             }
+            EngineKind::VisaiOnnx => {
+                let manager = self.manager.clone();
+                let bundle_dir = manager.bundle_dir(model.id);
+                let model_id = req.model_id.clone();
+                tokio::task::spawn_blocking(move || -> Result<String, String> {
+                    let sessions_arc: Arc<parking_lot::Mutex<VisaiSessions>> =
+                        if let Some((handle, _backend)) =
+                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
+                        {
+                            if let Ok(s) = handle.downcast::<parking_lot::Mutex<VisaiSessions>>() {
+                                s
+                            } else {
+                                manager.unload_model();
+                                let loaded = Arc::new(parking_lot::Mutex::new(
+                                    VisaiSessions::load(&bundle_dir)?,
+                                ));
+                                manager.set_loaded_slot(
+                                    model_id.clone(),
+                                    "onnx-cpu".to_string(),
+                                    None,
+                                    loaded.clone(),
+                                );
+                                loaded
+                            }
+                        } else {
+                            manager.unload_model();
+                            let loaded = Arc::new(parking_lot::Mutex::new(
+                                VisaiSessions::load(&bundle_dir)?,
+                            ));
+                            manager.set_loaded_slot(
+                                model_id.clone(),
+                                "onnx-cpu".to_string(),
+                                None,
+                                loaded.clone(),
+                            );
+                            loaded
+                        };
+
+                    let mut guard = sessions_arc.lock();
+                    guard.transcribe(&req.samples, &req.abort)
+                })
+                .await
+                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
+            }
             EngineKind::WhisperGgml => {
                 Err("โมเดล Whisper ต้องรันผ่าน WhisperEngine".to_string())
             }
@@ -500,7 +545,7 @@ impl LocalSttBackend for LocalSttDispatcher {
                     .transcribe(req)
                     .await
             }
-            EngineKind::PaxaOnnx | EngineKind::FastConformerOnnx => {
+            EngineKind::PaxaOnnx | EngineKind::FastConformerOnnx | EngineKind::VisaiOnnx => {
                 OnnxEngine::new(self.manager.clone(), engine_kind)
                     .transcribe(req)
                     .await
@@ -703,6 +748,10 @@ mod tests {
         assert_eq!(
             LocalSttDispatcher::resolve_engine_kind("openthai2.1-asr-edge"),
             Ok(EngineKind::FastConformerOnnx)
+        );
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("visai-openspeech-offline-flash"),
+            Ok(EngineKind::VisaiOnnx)
         );
         assert!(LocalSttDispatcher::resolve_engine_kind("non-existent-model").is_err());
 

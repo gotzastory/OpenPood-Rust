@@ -90,6 +90,14 @@ const KNOWN_MODEL_META: Record<string, ModelDisplayMeta> = {
       { text: "ONNX Edge (CPU)" },
     ],
   },
+  "visai-openspeech-offline-flash": {
+    sizeLabel: "~1.01 GB (FP32)",
+    memoryLabel: "RAM ~2.0–2.4 GB (CPU)",
+    badges: [
+      { text: "ไทย + อังกฤษ + จีน", accent: true },
+      { text: "ONNX Edge (CPU)" },
+    ],
+  },
 };
 
 export function formatMb(bytes: number): string {

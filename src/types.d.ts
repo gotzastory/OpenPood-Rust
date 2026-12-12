@@ -4,7 +4,7 @@ export type SttEngine = "cloud" | "local";
 
 export type ComputeDevice = "auto" | "gpu" | "cpu";
 
-export type LocalEngineKind = "whisperGgml" | "paxaOnnx" | "fastConformerOnnx";
+export type LocalEngineKind = "whisperGgml" | "paxaOnnx" | "fastConformerOnnx" | "visaiOnnx";
 
 export interface LocalModelInfo {
   id: string;

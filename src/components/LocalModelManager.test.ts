@@ -208,6 +208,33 @@ describe("modelDisplayMeta", () => {
       notice: "ใช้ฟรีรวมเชิงพาณิชย์สำหรับองค์กรที่มีรายได้/งบประมาณไม่เกิน $10M USD/ปี",
     });
 
+    const visaiModel: LocalModelInfo = {
+      ...BASE_MODEL,
+      id: "visai-openspeech-offline-flash",
+      filename: "visai-openspeech-offline-flash",
+      label: "VISAI OpenSpeech (Flash CTC)",
+      sizeBytes: 1_055_962_761,
+      ramMb: 2400,
+      recommended: false,
+      engineKind: "visaiOnnx",
+      licenseId: "CC-BY-SA-4.0",
+      licenseAttribution: "VISAI OpenSpeech by VISAI AI",
+      licenseSourceUrl: "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview",
+      licenseNotice:
+        "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา VISAI OpenSpeech by VISAI AI · Powered by VISAI OpenSpeech)",
+    };
+    const visai = modelDisplayMeta(visaiModel);
+    expect(visai.sizeLabel).toBe("~1.01 GB (FP32)");
+    expect(visai.badges.some((b) => b.text === "ไทย + อังกฤษ + จีน" && b.accent)).toBe(true);
+    expect(visai.badges.some((b) => b.text === "ONNX Edge (CPU)")).toBe(true);
+    expect(modelLicenseView(visaiModel)).toEqual({
+      licenseId: "CC-BY-SA-4.0",
+      attribution: "VISAI OpenSpeech by VISAI AI",
+      sourceUrl: "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview",
+      notice:
+        "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา VISAI OpenSpeech by VISAI AI · Powered by VISAI OpenSpeech)",
+    });
+
     expect(modelLicenseView(BASE_MODEL)).toBeNull();
   });
 });

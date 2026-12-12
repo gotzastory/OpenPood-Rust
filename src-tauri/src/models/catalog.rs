@@ -14,6 +14,8 @@ pub const TYPHOON_EDGE_ONNX_PREFIX: &str =
     "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/";
 pub const OPENTHAI21_EDGE_ONNX_PREFIX: &str =
     "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/resolve/main/";
+pub const VISAI_OPENSPEECH_ONNX_PREFIX: &str =
+    "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview/resolve/main/";
 
 pub const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     WHISPER_CPP_PREFIX,
@@ -22,6 +24,7 @@ pub const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     PAXA_POOPEY_ONNX_PREFIX,
     TYPHOON_EDGE_ONNX_PREFIX,
     OPENTHAI21_EDGE_ONNX_PREFIX,
+    VISAI_OPENSPEECH_ONNX_PREFIX,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +33,7 @@ pub enum EngineKind {
     WhisperGgml,
     PaxaOnnx,
     FastConformerOnnx,
+    VisaiOnnx,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +121,40 @@ const OPENTHAI21_EDGE_LICENSE: ModelLicense = ModelLicense {
     source_url: "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205",
     notice: Some("ใช้ฟรีรวมเชิงพาณิชย์สำหรับองค์กรที่มีรายได้/งบประมาณไม่เกิน $10M USD/ปี (OpenThai Community License 1.0)"),
 };
+
+const VISAI_OPENSPEECH_LICENSE: ModelLicense = ModelLicense {
+    id: "CC-BY-SA-4.0",
+    attribution: "VISAI OpenSpeech by VISAI AI",
+    source_url: "https://huggingface.co/VISAI-AI/visai-openspeech-offline-flash-preview",
+    notice: Some("น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา VISAI OpenSpeech by VISAI AI · Powered by VISAI OpenSpeech)"),
+};
+
+const VISAI_OPENSPEECH_OFFLINE_FLASH_ARTIFACTS: &[ModelArtifact] = &[
+    ModelArtifact {
+        remote_path: "encoder5_ctc.fp32.onnx",
+        local_name: "encoder5_ctc.fp32.onnx",
+        size_bytes: 1_055_311_655,
+        sha256: "c277a31e02e51b93eac669a5a91914062ca181af35e6e9c107dfad3177a7f648",
+    },
+    ModelArtifact {
+        remote_path: "tokenizer.model",
+        local_name: "tokenizer.model",
+        size_bytes: 437_113,
+        sha256: "09932f3fff6cd869cc91de5bfb4f76599bff373e22bc1d26fe334a21dba3775f",
+    },
+    ModelArtifact {
+        remote_path: "spec.json",
+        local_name: "spec.json",
+        size_bytes: 213_429,
+        sha256: "dbffe1b3eb828259fae4aa581bc51bb5b897a01f63eadbfc13a003c4f6c802f2",
+    },
+    ModelArtifact {
+        remote_path: "config.json",
+        local_name: "config.json",
+        size_bytes: 564,
+        sha256: "f51fe895fe2f872050fbfb51cc4394167bf7623ea3cf168ed24c475eff58e644",
+    },
+];
 
 const TYPHOON_EDGE_INT8_ARTIFACTS: &[ModelArtifact] = &[
     ModelArtifact {
@@ -351,6 +389,20 @@ pub const CATALOG: &[CatalogModel] = &[
         artifacts: OPENTHAI21_EDGE_ARTIFACTS,
         license: OPENTHAI21_EDGE_LICENSE,
     },
+    CatalogModel {
+        id: "visai-openspeech-offline-flash",
+        filename: "visai-openspeech-offline-flash",
+        repo_prefix: VISAI_OPENSPEECH_ONNX_PREFIX,
+        label: "VISAI OpenSpeech (Flash CTC)",
+        description: "337M FP32 แม่นยำสูงมาก ไทย + อังกฤษ + จีน (โหมด Flash CTC) · ไฟล์ใหญ่ ~1.01 GB รันบน CPU ช้ากว่าโมเดล Edge",
+        size_bytes: 1_055_962_761,
+        ram_mb: 2400,
+        recommended: false,
+        forced_language: None,
+        engine_kind: EngineKind::VisaiOnnx,
+        artifacts: VISAI_OPENSPEECH_OFFLINE_FLASH_ARTIFACTS,
+        license: VISAI_OPENSPEECH_LICENSE,
+    },
 ];
 
 pub fn find_model(id: &str) -> Option<&'static CatalogModel> {
@@ -412,8 +464,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_eight_approved_models_and_default() {
-        assert_eq!(CATALOG.len(), 8);
+    fn catalog_contains_nine_approved_models_and_default() {
+        assert_eq!(CATALOG.len(), 9);
         let default = find_model(DEFAULT_LOCAL_MODEL_ID).expect("default model present");
         assert!(default.recommended);
         let paxa = find_model("paxa-poopeyasr-50m-int8").expect("paxa model present");
@@ -433,6 +485,13 @@ mod tests {
         assert_eq!(opentha.artifacts.len(), 4);
         assert!(opentha.license.id.contains("OpenThai Community 1.0"));
         assert!(opentha.uses_bundle_dir());
+
+        let visai = find_model("visai-openspeech-offline-flash").expect("visai model present");
+        assert_eq!(visai.engine_kind, EngineKind::VisaiOnnx);
+        assert_eq!(visai.artifacts.len(), 4);
+        assert_eq!(visai.license.id, "CC-BY-SA-4.0");
+        assert_eq!(visai.license.attribution, "VISAI OpenSpeech by VISAI AI");
+        assert!(visai.uses_bundle_dir());
         for m in CATALOG {
             assert!(!m.artifacts.is_empty(), "model {} must declare artifacts", m.id);
             let sum: u64 = m.artifacts.iter().map(|a| a.size_bytes).sum();
