@@ -535,3 +535,25 @@
 .history-entry:hover {
   border-color: color-mix(in oklab, var(--color-primary) 45%, var(--color-base-300));
 }
+
+/* Local Whisper model picker: show 3 cards cleanly, scroll smoothly for models 4-5+. */
+.local-model-list {
+  max-height: 20.5rem;
+  overflow-y: auto;
+  padding-right: 0.375rem;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-base-content) 22%, transparent) transparent;
+}
+.local-model-list::-webkit-scrollbar {
+  width: 6px;
+}
+.local-model-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.local-model-list::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--color-base-content) 20%, transparent);
+}
+.local-model-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--color-base-content) 34%, transparent);
+}

@@ -5,8 +5,22 @@ use std::sync::Arc;
 
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
+use super::catalog::find_model;
 use super::manager::ModelManager;
 use crate::storage::settings::ComputeDevice;
+
+pub(crate) fn resolve_inference_language(
+    model_id: &str,
+    requested: Option<&str>,
+) -> Option<String> {
+    if let Some(forced) = find_model(model_id).and_then(|m| m.forced_language) {
+        return Some(forced.to_string());
+    }
+    requested
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && *l != "auto")
+        .map(str::to_string)
+}
 
 unsafe extern "C" fn abort_callback_trampoline(user_data: *mut c_void) -> bool {
     if user_data.is_null() {
@@ -146,6 +160,8 @@ impl LocalSttBackend for WhisperEngine {
             return Err("ยกเลิกการทำงานแล้ว".to_string());
         }
 
+        let effective_language =
+            resolve_inference_language(&req.model_id, req.language.as_deref());
         let manager = self.manager.clone();
         tokio::task::spawn_blocking(move || -> Result<String, String> {
             let required_backend = match req.compute_device {
@@ -172,7 +188,7 @@ impl LocalSttBackend for WhisperEngine {
             let res = WhisperEngine::run_inference(
                 &ctx,
                 &req.samples,
-                req.language.as_deref(),
+                effective_language.as_deref(),
                 &req.initial_prompt,
                 req.abort.clone(),
             );
@@ -204,7 +220,7 @@ impl LocalSttBackend for WhisperEngine {
                         WhisperEngine::run_inference(
                             &ctx,
                             &req.samples,
-                            req.language.as_deref(),
+                            effective_language.as_deref(),
                             &req.initial_prompt,
                             req.abort,
                         )
@@ -343,6 +359,35 @@ mod tests {
 
         flag.store(true, Ordering::SeqCst);
         assert!(unsafe { abort_callback_trampoline(ptr) });
+    }
+
+    #[test]
+    fn thai_finetuned_models_force_thai_language() {
+        for thai_model in [
+            "typhoon-whisper-turbo-q5_0",
+            "distill-whisper-th-large-v3-q8_0",
+        ] {
+            assert_eq!(
+                resolve_inference_language(thai_model, None).as_deref(),
+                Some("th")
+            );
+            assert_eq!(
+                resolve_inference_language(thai_model, Some("en")).as_deref(),
+                Some("th")
+            );
+            assert_eq!(
+                resolve_inference_language(thai_model, Some("auto")).as_deref(),
+                Some("th")
+            );
+        }
+        assert_eq!(
+            resolve_inference_language("large-v3-turbo-q5_0", None),
+            None
+        );
+        assert_eq!(
+            resolve_inference_language("large-v3-turbo-q5_0", Some("en")).as_deref(),
+            Some("en")
+        );
     }
 
     #[test]

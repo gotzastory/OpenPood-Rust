@@ -5,6 +5,7 @@ import {
   describeRuntimeStatus,
   formatMb,
   formatSpeed,
+  modelDisplayMeta,
 } from "./LocalModelManager";
 
 const BASE_MODEL: LocalModelInfo = {
@@ -100,5 +101,31 @@ describe("formatters", () => {
     expect(formatSpeed(0)).toBe("");
     expect(formatSpeed(14.2 * 1024 * 1024)).toBe("14.2 MB/s");
     expect(formatSpeed(512 * 1024)).toBe("512 KB/s");
+  });
+});
+
+describe("modelDisplayMeta", () => {
+  it("labels Thai fine-tuned models with Thai-only badges and sizes", () => {
+    const typhoon = modelDisplayMeta({
+      ...BASE_MODEL,
+      id: "typhoon-whisper-turbo-q5_0",
+      filename: "ggml-typhoon-whisper-turbo-q5_0.bin",
+      label: "Typhoon Whisper Turbo (Q5_0)",
+      recommended: false,
+    });
+    expect(typhoon.sizeLabel).toBe("~574 MB");
+    expect(typhoon.badges.some((b) => b.text === "เฉพาะภาษาไทย" && b.accent)).toBe(true);
+
+    const distill = modelDisplayMeta({
+      ...BASE_MODEL,
+      id: "distill-whisper-th-large-v3-q8_0",
+      filename: "ggml-distill-th-large-v3-q8_0.bin",
+      label: "Distill Whisper TH Large v3 (Q8_0)",
+      sizeBytes: 874_188_075,
+      ramMb: 1600,
+      recommended: false,
+    });
+    expect(distill.sizeLabel).toBe("~874 MB");
+    expect(distill.badges.some((b) => b.text === "เฉพาะภาษาไทย" && b.accent)).toBe(true);
   });
 });

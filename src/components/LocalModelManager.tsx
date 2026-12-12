@@ -49,6 +49,22 @@ const KNOWN_MODEL_META: Record<string, ModelDisplayMeta> = {
     memoryLabel: "VRAM/RAM ~1.2–1.6 GB",
     badges: [{ text: "แม่นสูงสุด · VRAM 4 GB+" }],
   },
+  "typhoon-whisper-turbo-q5_0": {
+    sizeLabel: "~574 MB",
+    memoryLabel: "VRAM/RAM ~0.8–1.2 GB",
+    badges: [
+      { text: "เฉพาะภาษาไทย", accent: true },
+      { text: "Typhoon · เร็ว" },
+    ],
+  },
+  "distill-whisper-th-large-v3-q8_0": {
+    sizeLabel: "~874 MB",
+    memoryLabel: "VRAM/RAM ~1.2–1.6 GB",
+    badges: [
+      { text: "เฉพาะภาษาไทย", accent: true },
+      { text: "Distilled · แม่นสูง" },
+    ],
+  },
 };
 
 export function formatMb(bytes: number): string {
@@ -105,7 +121,7 @@ export function describeRuntimeStatus(info: LocalRuntimeInfo | null): RuntimeSta
   };
 }
 
-function modelDisplayMeta(model: LocalModelInfo): ModelDisplayMeta {
+export function modelDisplayMeta(model: LocalModelInfo): ModelDisplayMeta {
   const known = KNOWN_MODEL_META[model.id];
   if (known) return known;
   return {
@@ -322,6 +338,11 @@ export function LocalModelManager({
           <span className="text-sm font-medium text-base-content">
             รายการโมเดล (เลือกได้ 1 ตัว)
           </span>
+          {models && models.length > 3 && (
+            <span className="text-xs text-secondary tabular-nums">
+              ทั้งหมด {models.length} โมเดล · เลื่อนดูเพิ่ม
+            </span>
+          )}
         </div>
 
         {loadError && (
@@ -336,7 +357,7 @@ export function LocalModelManager({
         {models === null && !loadError ? (
           <p className="text-xs text-secondary">กำลังโหลดรายการโมเดล…</p>
         ) : (
-          <ul className="flex flex-col gap-2.5">
+          <ul className="local-model-list flex flex-col gap-2.5">
             {(models ?? []).map((model) => {
               const progress = progressById[model.id];
               const state = deriveModelCardState(model, selectedModelId, progress);
@@ -391,6 +412,14 @@ export function LocalModelManager({
                       <p className="mt-1 text-xs text-secondary tabular-nums">
                         {meta.sizeLabel} · {meta.memoryLabel}
                       </p>
+                      {model.description && (
+                        <p
+                          className="mt-0.5 line-clamp-1 text-xs text-secondary/85"
+                          title={model.description}
+                        >
+                          {model.description}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">

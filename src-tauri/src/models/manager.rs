@@ -733,12 +733,14 @@ mod tests {
         let model = CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
+            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
             size_bytes: payload.len() as u64,
             ram_mb: 500,
             sha256: sha256_hex(&payload),
             recommended: false,
+            forced_language: None,
         };
         let url = spawn_mock_server(payload.clone(), true, 0).await;
 
@@ -766,12 +768,14 @@ mod tests {
         let model = CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
+            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
             size_bytes: payload.len() as u64,
             ram_mb: 500,
             sha256: sha256_hex(&payload),
             recommended: false,
+            forced_language: None,
         };
 
         // Pre-populate first 10 KB as an interrupted .part file.
@@ -797,12 +801,14 @@ mod tests {
         let model = CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
+            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
             size_bytes: payload.len() as u64,
             ram_mb: 500,
             sha256: "0000000000000000000000000000000000000000000000000000000000000000",
             recommended: false,
+            forced_language: None,
         };
         let url = spawn_mock_server(payload, true, 0).await;
 
@@ -825,12 +831,14 @@ mod tests {
         let model = CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
+            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
             size_bytes: payload.len() as u64,
             ram_mb: 500,
             sha256: sha256_hex(&payload),
             recommended: false,
+            forced_language: None,
         };
         let url = spawn_mock_server(payload, true, 30).await;
 
@@ -908,12 +916,14 @@ mod tests {
         let model = CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
+            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
             size_bytes: payload.len() as u64,
             ram_mb: 500,
             sha256: sha256_hex(&payload),
             recommended: false,
+            forced_language: None,
         };
 
         // Pre-populate first 8 KB to prove Range header survives the 302 hop.
