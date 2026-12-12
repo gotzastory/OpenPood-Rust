@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::catalog::{download_url, find_model, validate_download_url, CatalogModel, CATALOG};
+use super::catalog::{
+    artifact_download_url, find_model, validate_download_url, CatalogModel, EngineKind,
+    ModelArtifact, CATALOG,
+};
 use crate::storage;
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(150);
@@ -36,6 +39,12 @@ pub struct LocalModelInfo {
     pub partial_bytes: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    pub engine_kind: EngineKind,
+    pub license_id: String,
+    pub license_attribution: String,
+    pub license_source_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub license_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +133,35 @@ impl ModelManager {
         self.models_dir.join(format!("{model_id}.bin.part"))
     }
 
+    pub fn bundle_dir(&self, model_id: &str) -> PathBuf {
+        self.models_dir.join(model_id)
+    }
+
+    pub fn artifact_final_path(&self, model: &CatalogModel, artifact: &ModelArtifact) -> PathBuf {
+        if model.uses_bundle_dir() {
+            self.bundle_dir(model.id).join(artifact.local_name)
+        } else {
+            self.model_path(model.id)
+        }
+    }
+
+    pub fn artifact_part_path(&self, model: &CatalogModel, artifact: &ModelArtifact) -> PathBuf {
+        if model.uses_bundle_dir() {
+            self.bundle_dir(model.id)
+                .join(format!("{}.part", artifact.local_name))
+        } else {
+            self.part_path(model.id)
+        }
+    }
+
+    pub fn is_model_installed(&self, model: &CatalogModel) -> bool {
+        !model.artifacts.is_empty()
+            && model
+                .artifacts
+                .iter()
+                .all(|a| self.artifact_final_path(model, a).is_file())
+    }
+
     pub fn list_models(&self) -> Vec<LocalModelInfo> {
         let active = self.active_downloads.lock();
         CATALOG
@@ -133,13 +171,32 @@ impl ModelManager {
     }
 
     fn info_for(&self, m: &CatalogModel, downloading: bool) -> LocalModelInfo {
-        let final_path = self.model_path(m.id);
-        let part_path = self.part_path(m.id);
-        let installed = final_path.is_file();
+        let installed = self.is_model_installed(m);
         let partial_bytes = if installed {
             0
         } else {
-            fs::metadata(&part_path).map(|meta| meta.len()).unwrap_or(0)
+            m.artifacts
+                .iter()
+                .map(|a| {
+                    let final_p = self.artifact_final_path(m, a);
+                    if final_p.is_file() {
+                        fs::metadata(&final_p).map(|meta| meta.len()).unwrap_or(0)
+                    } else {
+                        let part_p = self.artifact_part_path(m, a);
+                        fs::metadata(&part_p).map(|meta| meta.len()).unwrap_or(0)
+                    }
+                })
+                .sum()
+        };
+        let file_path = if installed {
+            let p = if m.uses_bundle_dir() {
+                self.bundle_dir(m.id)
+            } else {
+                self.model_path(m.id)
+            };
+            Some(p.to_string_lossy().into_owned())
+        } else {
+            None
         };
         LocalModelInfo {
             id: m.id.to_string(),
@@ -152,11 +209,12 @@ impl ModelManager {
             installed,
             downloading,
             partial_bytes,
-            file_path: if installed {
-                Some(final_path.to_string_lossy().into_owned())
-            } else {
-                None
-            },
+            file_path,
+            engine_kind: m.engine_kind,
+            license_id: m.license.id.to_string(),
+            license_attribution: m.license.attribution.to_string(),
+            license_source_url: m.license.source_url.to_string(),
+            license_notice: m.license.notice.map(str::to_string),
         }
     }
 
@@ -248,38 +306,61 @@ impl ModelManager {
     }
 
     pub fn delete_model(&self, model_id: &str, runs_busy: bool) -> Result<(), String> {
-        if find_model(model_id).is_none() {
-            return Err(format!("ไม่พบโมเดล '{model_id}' ในรายการ"));
-        }
+        let model = find_model(model_id)
+            .ok_or_else(|| format!("ไม่พบโมเดล '{model_id}' ในรายการ"))?;
+        self.delete_catalog_model(model, runs_busy)
+    }
+
+    pub(crate) fn delete_catalog_model(
+        &self,
+        model: &CatalogModel,
+        runs_busy: bool,
+    ) -> Result<(), String> {
         if runs_busy {
             return Err("ไม่สามารถลบโมเดลได้ขณะกำลังถอดเสียง กรุณารอให้เสร็จก่อนแล้วลองใหม่".to_string());
         }
-        if self.active_downloads.lock().contains_key(model_id) {
+        if self.active_downloads.lock().contains_key(model.id) {
             return Err("กรุณายกเลิกการดาวน์โหลดก่อนลบโมเดล".to_string());
         }
 
-        // Unload before removing file to avoid Windows file lock errors.
+        // Unload before removing files to avoid Windows file lock errors.
         let is_loaded = self
             .loaded_slot
             .lock()
             .as_ref()
-            .map(|s| s.model_id == model_id)
+            .map(|s| s.model_id == model.id)
             .unwrap_or(false);
         if is_loaded {
             self.unload_model();
         }
 
-        let final_path = self.model_path(model_id);
-        if final_path.exists() {
-            fs::remove_file(&final_path)
-                .map_err(|e| format!("ลบไฟล์โมเดลไม่สำเร็จ: {e}"))?;
-        }
-        let part_path = self.part_path(model_id);
-        if part_path.exists() {
-            fs::remove_file(&part_path)
-                .map_err(|e| format!("ลบไฟล์ดาวน์โหลดชั่วคราวไม่สำเร็จ: {e}"))?;
+        if model.uses_bundle_dir() {
+            let dir = self.bundle_dir(model.id);
+            if dir.exists() {
+                fs::remove_dir_all(&dir)
+                    .map_err(|e| format!("ลบโฟลเดอร์โมเดลไม่สำเร็จ: {e}"))?;
+            }
+        } else {
+            let final_path = self.model_path(model.id);
+            if final_path.exists() {
+                fs::remove_file(&final_path)
+                    .map_err(|e| format!("ลบไฟล์โมเดลไม่สำเร็จ: {e}"))?;
+            }
+            let part_path = self.part_path(model.id);
+            if part_path.exists() {
+                fs::remove_file(&part_path)
+                    .map_err(|e| format!("ลบไฟล์ดาวน์โหลดชั่วคราวไม่สำเร็จ: {e}"))?;
+            }
         }
         Ok(())
+    }
+
+    fn cleanup_failed_download(&self, model: &CatalogModel) {
+        if model.uses_bundle_dir() {
+            let _ = fs::remove_dir_all(self.bundle_dir(model.id));
+        } else {
+            let _ = fs::remove_file(self.part_path(model.id));
+        }
     }
 
     pub async fn download_model<F>(
@@ -293,21 +374,31 @@ impl ModelManager {
     {
         let model = find_model(model_id)
             .ok_or_else(|| format!("ไม่พบโมเดล '{model_id}' ในรายการ"))?;
-        let url = download_url(model);
-        validate_download_url(&url)?;
-        self.download_from_url(http, model, &url, emit).await
+        let urls: Vec<String> = model
+            .artifacts
+            .iter()
+            .map(|art| artifact_download_url(model, art))
+            .collect();
+        for url in &urls {
+            validate_download_url(url)?;
+        }
+        self.download_from_urls(http, model, &urls, emit).await
     }
 
-    async fn download_from_url<F>(
+    async fn download_from_urls<F>(
         &self,
         http: &Client,
         model: &CatalogModel,
-        url: &str,
+        urls: &[String],
         mut emit: F,
     ) -> Result<LocalModelInfo, String>
     where
         F: FnMut(LocalModelProgress),
     {
+        if model.artifacts.is_empty() || urls.len() != model.artifacts.len() {
+            return Err("รายการไฟล์ของโมเดลไม่ครบถ้วน".to_string());
+        }
+
         let cancel_flag = {
             let mut active = self.active_downloads.lock();
             if active.contains_key(model.id) {
@@ -325,8 +416,7 @@ impl ModelManager {
         fs::create_dir_all(&self.models_dir)
             .map_err(|e| format!("สร้างโฟลเดอร์เก็บโมเดลไม่สำเร็จ: {e}"))?;
 
-        let final_path = self.model_path(model.id);
-        if final_path.is_file() {
+        if self.is_model_installed(model) {
             let info = self.info_for(model, false);
             emit(LocalModelProgress {
                 model_id: model.id.to_string(),
@@ -339,11 +429,25 @@ impl ModelManager {
             return Ok(info);
         }
 
-        let part_path = self.part_path(model.id);
-        let existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+        if model.uses_bundle_dir() {
+            fs::create_dir_all(self.bundle_dir(model.id))
+                .map_err(|e| format!("สร้างโฟลเดอร์โมเดลไม่สำเร็จ: {e}"))?;
+        }
+
+        let total_bytes: u64 = model.artifacts.iter().map(|a| a.size_bytes).sum();
+        let existing_total: u64 = model
+            .artifacts
+            .iter()
+            .map(|art| {
+                let part_path = self.artifact_part_path(model, art);
+                fs::metadata(&part_path)
+                    .map(|m| m.len().min(art.size_bytes))
+                    .unwrap_or(0)
+            })
+            .sum();
 
         // Pre-flight free disk space check: require >= remaining * 1.15.
-        let remaining_estimate = model.size_bytes.saturating_sub(existing_len);
+        let remaining_estimate = total_bytes.saturating_sub(existing_total);
         let required_bytes = ((remaining_estimate as f64) * 1.15).ceil() as u64;
         if let Some(available) = available_disk_bytes(&self.models_dir) {
             if available < required_bytes {
@@ -355,8 +459,8 @@ impl ModelManager {
                 emit(LocalModelProgress {
                     model_id: model.id.to_string(),
                     state: LocalModelProgressState::Error,
-                    downloaded_bytes: existing_len,
-                    total_bytes: model.size_bytes,
+                    downloaded_bytes: existing_total,
+                    total_bytes,
                     speed_bps: 0,
                     error: Some(err.clone()),
                 });
@@ -364,129 +468,143 @@ impl ModelManager {
             }
         }
 
-        let mut downloaded = existing_len;
-        let total_bytes = model.size_bytes;
+        let started_at = Instant::now();
+        let mut session_downloaded: u64 = 0;
+        let mut completed_prior_bytes: u64 = 0;
+        let mut last_emit = Instant::now();
 
-        if existing_len < total_bytes {
-            let resp = send_following_redirects(http, url, existing_len)
-                .await
-                .map_err(|err| {
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Error,
-                        downloaded_bytes: downloaded,
-                        total_bytes,
-                        speed_bps: 0,
-                        error: Some(err.clone()),
-                    });
-                    err
-                })?;
+        emit(LocalModelProgress {
+            model_id: model.id.to_string(),
+            state: LocalModelProgressState::Downloading,
+            downloaded_bytes: existing_total,
+            total_bytes,
+            speed_bps: 0,
+            error: None,
+        });
 
-            let status = resp.status();
-            let mut file = if status == StatusCode::PARTIAL_CONTENT && existing_len > 0 {
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&part_path)
-                    .map_err(|e| format!("เปิดไฟล์ชั่วคราวเพื่อโหลดต่อไม่สำเร็จ: {e}"))?
-            } else if status == StatusCode::OK {
-                downloaded = 0;
-                File::create(&part_path)
-                    .map_err(|e| format!("สร้างไฟล์ชั่วคราวไม่สำเร็จ: {e}"))?
-            } else {
-                let err = format!("เซิร์ฟเวอร์ตอบกลับผิดปกติ (HTTP {})", status.as_u16());
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: downloaded,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
-                return Err(err);
-            };
-
-            let started_at = Instant::now();
-            let session_start_bytes = downloaded;
-            let mut last_emit = Instant::now();
-
-            emit(LocalModelProgress {
-                model_id: model.id.to_string(),
-                state: LocalModelProgressState::Downloading,
-                downloaded_bytes: downloaded,
-                total_bytes,
-                speed_bps: 0,
-                error: None,
-            });
-
-            let mut stream = resp.bytes_stream();
-            while let Some(chunk_res) = stream.next().await {
-                if cancel_flag.load(Ordering::SeqCst) {
-                    let _ = file.flush();
-                    let err = "ยกเลิกการดาวน์โหลดแล้ว".to_string();
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Cancelled,
-                        downloaded_bytes: downloaded,
-                        total_bytes,
-                        speed_bps: 0,
-                        error: None,
-                    });
-                    return Err(err);
-                }
-
-                let chunk = chunk_res.map_err(|e| {
-                    let err = format!("การดาวน์โหลดขัดข้องกลางทาง: {e}");
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Error,
-                        downloaded_bytes: downloaded,
-                        total_bytes,
-                        speed_bps: 0,
-                        error: Some(err.clone()),
-                    });
-                    err
-                })?;
-
-                file.write_all(&chunk).map_err(|e| {
-                    let err = format!("เขียนไฟล์โมเดลลงดิสก์ไม่สำเร็จ: {e}");
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Error,
-                        downloaded_bytes: downloaded,
-                        total_bytes,
-                        speed_bps: 0,
-                        error: Some(err.clone()),
-                    });
-                    err
-                })?;
-
-                downloaded += chunk.len() as u64;
-
-                if last_emit.elapsed() >= PROGRESS_THROTTLE {
-                    let elapsed_sec = started_at.elapsed().as_secs_f64().max(0.001);
-                    let speed_bps = ((downloaded - session_start_bytes) as f64 / elapsed_sec) as u64;
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Downloading,
-                        downloaded_bytes: downloaded,
-                        total_bytes,
-                        speed_bps,
-                        error: None,
-                    });
-                    last_emit = Instant::now();
-                }
+        for (artifact, url) in model.artifacts.iter().zip(urls.iter()) {
+            let part_path = self.artifact_part_path(model, artifact);
+            let mut existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if existing_len > artifact.size_bytes {
+                // Corrupt oversized partial file — restart this artifact from byte 0.
+                let _ = fs::remove_file(&part_path);
+                existing_len = 0;
             }
 
-            file.flush()
-                .map_err(|e| format!("บันทึกไฟล์ชั่วคราวไม่สำเร็จ: {e}"))?;
+            let mut artifact_downloaded = existing_len;
+
+            if existing_len < artifact.size_bytes {
+                let resp = send_following_redirects(http, url, existing_len)
+                    .await
+                    .map_err(|err| {
+                        emit(LocalModelProgress {
+                            model_id: model.id.to_string(),
+                            state: LocalModelProgressState::Error,
+                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                            speed_bps: 0,
+                            error: Some(err.clone()),
+                        });
+                        err
+                    })?;
+
+                let status = resp.status();
+                let mut file = if status == StatusCode::PARTIAL_CONTENT && existing_len > 0 {
+                    OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&part_path)
+                        .map_err(|e| format!("เปิดไฟล์ชั่วคราวเพื่อโหลดต่อไม่สำเร็จ: {e}"))?
+                } else if status == StatusCode::OK {
+                    artifact_downloaded = 0;
+                    File::create(&part_path)
+                        .map_err(|e| format!("สร้างไฟล์ชั่วคราวไม่สำเร็จ: {e}"))?
+                } else {
+                    let err = format!("เซิร์ฟเวอร์ตอบกลับผิดปกติ (HTTP {})", status.as_u16());
+                    emit(LocalModelProgress {
+                        model_id: model.id.to_string(),
+                        state: LocalModelProgressState::Error,
+                        downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                        total_bytes,
+                        speed_bps: 0,
+                        error: Some(err.clone()),
+                    });
+                    return Err(err);
+                };
+
+                let mut stream = resp.bytes_stream();
+                while let Some(chunk_res) = stream.next().await {
+                    if cancel_flag.load(Ordering::SeqCst) {
+                        let _ = file.flush();
+                        let err = "ยกเลิกการดาวน์โหลดแล้ว".to_string();
+                        emit(LocalModelProgress {
+                            model_id: model.id.to_string(),
+                            state: LocalModelProgressState::Cancelled,
+                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                            speed_bps: 0,
+                            error: None,
+                        });
+                        return Err(err);
+                    }
+
+                    let chunk = chunk_res.map_err(|e| {
+                        let err = format!("การดาวน์โหลดขัดข้องกลางทาง: {e}");
+                        emit(LocalModelProgress {
+                            model_id: model.id.to_string(),
+                            state: LocalModelProgressState::Error,
+                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                            speed_bps: 0,
+                            error: Some(err.clone()),
+                        });
+                        err
+                    })?;
+
+                    file.write_all(&chunk).map_err(|e| {
+                        let err = format!("เขียนไฟล์โมเดลลงดิสก์ไม่สำเร็จ: {e}");
+                        emit(LocalModelProgress {
+                            model_id: model.id.to_string(),
+                            state: LocalModelProgressState::Error,
+                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                            speed_bps: 0,
+                            error: Some(err.clone()),
+                        });
+                        err
+                    })?;
+
+                    let n = chunk.len() as u64;
+                    artifact_downloaded += n;
+                    session_downloaded += n;
+
+                    if last_emit.elapsed() >= PROGRESS_THROTTLE {
+                        let elapsed_sec = started_at.elapsed().as_secs_f64().max(0.001);
+                        let speed_bps = (session_downloaded as f64 / elapsed_sec) as u64;
+                        emit(LocalModelProgress {
+                            model_id: model.id.to_string(),
+                            state: LocalModelProgressState::Downloading,
+                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                            speed_bps,
+                            error: None,
+                        });
+                        last_emit = Instant::now();
+                    }
+                }
+
+                file.flush()
+                    .map_err(|e| format!("บันทึกไฟล์ชั่วคราวไม่สำเร็จ: {e}"))?;
+            }
+
+            completed_prior_bytes += artifact_downloaded;
         }
 
         if cancel_flag.load(Ordering::SeqCst) {
             emit(LocalModelProgress {
                 model_id: model.id.to_string(),
                 state: LocalModelProgressState::Cancelled,
-                downloaded_bytes: downloaded,
+                downloaded_bytes: completed_prior_bytes,
                 total_bytes,
                 speed_bps: 0,
                 error: None,
@@ -497,37 +615,83 @@ impl ModelManager {
         emit(LocalModelProgress {
             model_id: model.id.to_string(),
             state: LocalModelProgressState::Verifying,
-            downloaded_bytes: downloaded,
+            downloaded_bytes: completed_prior_bytes,
             total_bytes,
             speed_bps: 0,
             error: None,
         });
 
-        let part_for_hash = part_path.clone();
-        let actual_sha = tokio::task::spawn_blocking(move || compute_sha256(&part_for_hash))
-            .await
-            .map_err(|e| format!("ตรวจ checksum ไม่สำเร็จ: {e}"))?
-            .map_err(|e| format!("อ่านไฟล์เพื่อตรวจ SHA-256 ไม่สำเร็จ: {e}"))?;
+        // Verify exact byte size and SHA-256 for every artifact before committing any file.
+        for artifact in model.artifacts {
+            let part_path = self.artifact_part_path(model, artifact);
+            let actual_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if actual_len != artifact.size_bytes {
+                self.cleanup_failed_download(model);
+                let err = format!(
+                    "ขนาดไฟล์โมเดล '{}' ไม่ตรงตามที่กำหนด (ได้ {} bytes, คาดหวัง {} bytes) ระบบได้ลบไฟล์ชั่วคราวแล้ว กรุณาดาวน์โหลดใหม่อีกครั้ง",
+                    artifact.local_name, actual_len, artifact.size_bytes
+                );
+                emit(LocalModelProgress {
+                    model_id: model.id.to_string(),
+                    state: LocalModelProgressState::Error,
+                    downloaded_bytes: 0,
+                    total_bytes,
+                    speed_bps: 0,
+                    error: Some(err.clone()),
+                });
+                return Err(err);
+            }
 
-        if !actual_sha.eq_ignore_ascii_case(model.sha256) {
-            let _ = fs::remove_file(&part_path);
-            let err = "ไฟล์โมเดลที่ดาวน์โหลดไม่ผ่านการตรวจสอบความถูกต้อง (SHA-256 ไม่ตรง) ระบบได้ลบไฟล์ชั่วคราวแล้ว กรุณาดาวน์โหลดใหม่อีกครั้ง".to_string();
-            emit(LocalModelProgress {
-                model_id: model.id.to_string(),
-                state: LocalModelProgressState::Error,
-                downloaded_bytes: 0,
-                total_bytes,
-                speed_bps: 0,
-                error: Some(err.clone()),
-            });
-            return Err(err);
+            let part_for_hash = part_path.clone();
+            let actual_sha = tokio::task::spawn_blocking(move || compute_sha256(&part_for_hash))
+                .await
+                .map_err(|e| format!("ตรวจ checksum ไม่สำเร็จ: {e}"))?
+                .map_err(|e| format!("อ่านไฟล์เพื่อตรวจ SHA-256 ไม่สำเร็จ: {e}"))?;
+
+            if !actual_sha.eq_ignore_ascii_case(artifact.sha256) {
+                self.cleanup_failed_download(model);
+                let err = format!(
+                    "ไฟล์โมเดล '{}' ที่ดาวน์โหลดไม่ผ่านการตรวจสอบความถูกต้อง (SHA-256 ไม่ตรง) ระบบได้ลบไฟล์ชั่วคราวแล้ว กรุณาดาวน์โหลดใหม่อีกครั้ง",
+                    artifact.local_name
+                );
+                emit(LocalModelProgress {
+                    model_id: model.id.to_string(),
+                    state: LocalModelProgressState::Error,
+                    downloaded_bytes: 0,
+                    total_bytes,
+                    speed_bps: 0,
+                    error: Some(err.clone()),
+                });
+                return Err(err);
+            }
         }
 
-        if final_path.exists() {
-            let _ = fs::remove_file(&final_path);
+        // All artifacts verified — promote every `.part` to its final path atomically.
+        let mut promoted: Vec<PathBuf> = Vec::with_capacity(model.artifacts.len());
+        for artifact in model.artifacts {
+            let part_path = self.artifact_part_path(model, artifact);
+            let final_path = self.artifact_final_path(model, artifact);
+            if final_path.exists() {
+                let _ = fs::remove_file(&final_path);
+            }
+            if let Err(e) = fs::rename(&part_path, &final_path) {
+                for p in promoted {
+                    let _ = fs::remove_file(p);
+                }
+                self.cleanup_failed_download(model);
+                let err = format!("ย้ายไฟล์โมเดลที่ตรวจสอบแล้วไม่สำเร็จ: {e}");
+                emit(LocalModelProgress {
+                    model_id: model.id.to_string(),
+                    state: LocalModelProgressState::Error,
+                    downloaded_bytes: 0,
+                    total_bytes,
+                    speed_bps: 0,
+                    error: Some(err.clone()),
+                });
+                return Err(err);
+            }
+            promoted.push(final_path);
         }
-        fs::rename(&part_path, &final_path)
-            .map_err(|e| format!("ย้ายไฟล์โมเดลที่ตรวจสอบแล้วไม่สำเร็จ: {e}"))?;
 
         emit(LocalModelProgress {
             model_id: model.id.to_string(),
@@ -725,32 +889,77 @@ mod tests {
         format!("http://{addr}/model.bin")
     }
 
-    #[tokio::test]
-    async fn download_verifies_sha256_and_renames_atomically() {
-        let dir = temp_models_dir("ok");
-        let mgr = ModelManager::with_dir(dir.clone());
-        let payload = vec![0x42u8; 32 * 1024];
-        let model = CatalogModel {
+    fn single_file_test_model(payload_len: usize, sha256: &'static str) -> CatalogModel {
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([ModelArtifact {
+            remote_path: "ggml-small-q5_1.bin",
+            local_name: "ggml-small-q5_1.bin",
+            size_bytes: payload_len as u64,
+            sha256,
+        }]));
+        CatalogModel {
             id: "small-q5_1",
             filename: "ggml-small-q5_1.bin",
             repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
             label: "Small",
             description: "test",
-            size_bytes: payload.len() as u64,
+            size_bytes: payload_len as u64,
             ram_mb: 500,
-            sha256: sha256_hex(&payload),
             recommended: false,
             forced_language: None,
-        };
+            engine_kind: EngineKind::WhisperGgml,
+            artifacts,
+            license: crate::models::catalog::ModelLicense {
+                id: "MIT",
+                attribution: "Test",
+                source_url: "https://huggingface.co/ggerganov/whisper.cpp",
+                notice: None,
+            },
+        }
+    }
+
+    fn multi_file_test_model(
+        id: &'static str,
+        artifacts: &'static [ModelArtifact],
+    ) -> CatalogModel {
+        let total: u64 = artifacts.iter().map(|a| a.size_bytes).sum();
+        CatalogModel {
+            id,
+            filename: id,
+            repo_prefix: "https://huggingface.co/example/test-onnx/resolve/main/",
+            label: "Test ONNX Bundle",
+            description: "multi-file test",
+            size_bytes: total,
+            ram_mb: 256,
+            recommended: false,
+            forced_language: Some("th"),
+            engine_kind: EngineKind::PaxaOnnx,
+            artifacts,
+            license: crate::models::catalog::ModelLicense {
+                id: "CC-BY-SA-4.0",
+                attribution: "Example",
+                source_url: "https://huggingface.co/example/test-onnx",
+                notice: Some("Attribution required"),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn download_verifies_sha256_and_renames_atomically() {
+        let dir = temp_models_dir("ok");
+        let mgr = ModelManager::with_dir(dir.clone());
+        let payload = vec![0x42u8; 32 * 1024];
+        let model = single_file_test_model(payload.len(), sha256_hex(&payload));
         let url = spawn_mock_server(payload.clone(), true, 0).await;
 
         let mut events = Vec::new();
         let info = mgr
-            .download_from_url(&Client::new(), &model, &url, |ev| events.push(ev))
+            .download_from_urls(&Client::new(), &model, &[url], |ev| events.push(ev))
             .await
             .expect("download should succeed");
 
         assert!(info.installed);
+        assert_eq!(info.engine_kind, EngineKind::WhisperGgml);
+        assert_eq!(info.license_id, "MIT");
         assert!(!mgr.part_path(model.id).exists());
         assert_eq!(fs::read(mgr.model_path(model.id)).unwrap(), payload);
         assert!(events.iter().any(|e| e.state == LocalModelProgressState::Downloading));
@@ -765,25 +974,14 @@ mod tests {
         let dir = temp_models_dir("resume");
         let mgr = ModelManager::with_dir(dir.clone());
         let payload: Vec<u8> = (0..(24 * 1024)).map(|i| (i % 251) as u8).collect();
-        let model = CatalogModel {
-            id: "small-q5_1",
-            filename: "ggml-small-q5_1.bin",
-            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
-            label: "Small",
-            description: "test",
-            size_bytes: payload.len() as u64,
-            ram_mb: 500,
-            sha256: sha256_hex(&payload),
-            recommended: false,
-            forced_language: None,
-        };
+        let model = single_file_test_model(payload.len(), sha256_hex(&payload));
 
         // Pre-populate first 10 KB as an interrupted .part file.
         fs::write(mgr.part_path(model.id), &payload[..10_240]).unwrap();
         let url = spawn_mock_server(payload.clone(), true, 0).await;
 
         let info = mgr
-            .download_from_url(&Client::new(), &model, &url, |_| {})
+            .download_from_urls(&Client::new(), &model, &[url], |_| {})
             .await
             .expect("resumed download should succeed");
 
@@ -798,22 +996,14 @@ mod tests {
         let dir = temp_models_dir("badsha");
         let mgr = ModelManager::with_dir(dir.clone());
         let payload = vec![0x99u8; 8 * 1024];
-        let model = CatalogModel {
-            id: "small-q5_1",
-            filename: "ggml-small-q5_1.bin",
-            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
-            label: "Small",
-            description: "test",
-            size_bytes: payload.len() as u64,
-            ram_mb: 500,
-            sha256: "0000000000000000000000000000000000000000000000000000000000000000",
-            recommended: false,
-            forced_language: None,
-        };
+        let model = single_file_test_model(
+            payload.len(),
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        );
         let url = spawn_mock_server(payload, true, 0).await;
 
         let err = mgr
-            .download_from_url(&Client::new(), &model, &url, |_| {})
+            .download_from_urls(&Client::new(), &model, &[url], |_| {})
             .await
             .unwrap_err();
         assert!(err.contains("SHA-256"));
@@ -828,18 +1018,7 @@ mod tests {
         let dir = temp_models_dir("cancel");
         let mgr = Arc::new(ModelManager::with_dir(dir.clone()));
         let payload = vec![0x11u8; 64 * 1024];
-        let model = CatalogModel {
-            id: "small-q5_1",
-            filename: "ggml-small-q5_1.bin",
-            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
-            label: "Small",
-            description: "test",
-            size_bytes: payload.len() as u64,
-            ram_mb: 500,
-            sha256: sha256_hex(&payload),
-            recommended: false,
-            forced_language: None,
-        };
+        let model = single_file_test_model(payload.len(), sha256_hex(&payload));
         let url = spawn_mock_server(payload, true, 30).await;
 
         let mgr_cancel = mgr.clone();
@@ -850,7 +1029,7 @@ mod tests {
 
         let mut last_state = None;
         let res = mgr
-            .download_from_url(&Client::new(), &model, &url, |ev| {
+            .download_from_urls(&Client::new(), &model, &[url], |ev| {
                 last_state = Some(ev.state);
             })
             .await;
@@ -913,18 +1092,7 @@ mod tests {
         let dir = temp_models_dir("redirect302");
         let mgr = ModelManager::with_dir(dir.clone());
         let payload: Vec<u8> = (0..(24 * 1024)).map(|i| (i % 239) as u8).collect();
-        let model = CatalogModel {
-            id: "small-q5_1",
-            filename: "ggml-small-q5_1.bin",
-            repo_prefix: crate::models::catalog::WHISPER_CPP_PREFIX,
-            label: "Small",
-            description: "test",
-            size_bytes: payload.len() as u64,
-            ram_mb: 500,
-            sha256: sha256_hex(&payload),
-            recommended: false,
-            forced_language: None,
-        };
+        let model = single_file_test_model(payload.len(), sha256_hex(&payload));
 
         // Pre-populate first 8 KB to prove Range header survives the 302 hop.
         fs::write(mgr.part_path(model.id), &payload[..8_192]).unwrap();
@@ -938,12 +1106,162 @@ mod tests {
             .unwrap();
 
         let info = mgr
-            .download_from_url(&no_redirect_client, &model, &hf_url, |_| {})
+            .download_from_urls(&no_redirect_client, &model, &[hf_url], |_| {})
             .await
             .expect("download should follow 302 redirect and resume");
 
         assert!(info.installed);
         assert_eq!(fs::read(mgr.model_path(model.id)).unwrap(), payload);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_file_bundle_downloads_verifies_all_files_and_deletes_cleanly() {
+        let dir = temp_models_dir("bundle_ok");
+        let mgr = ModelManager::with_dir(dir.clone());
+
+        let enc = vec![0x12u8; 12 * 1024];
+        let dec = vec![0x34u8; 8 * 1024];
+        let cfg = br#"{"chars":["a","b"]}"#.to_vec();
+
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([
+            ModelArtifact {
+                remote_path: "onnx/encoder.onnx",
+                local_name: "encoder.onnx",
+                size_bytes: enc.len() as u64,
+                sha256: sha256_hex(&enc),
+            },
+            ModelArtifact {
+                remote_path: "onnx/decoder.onnx",
+                local_name: "decoder.onnx",
+                size_bytes: dec.len() as u64,
+                sha256: sha256_hex(&dec),
+            },
+            ModelArtifact {
+                remote_path: "config.json",
+                local_name: "config.json",
+                size_bytes: cfg.len() as u64,
+                sha256: sha256_hex(&cfg),
+            },
+        ]));
+        let model = multi_file_test_model("test-paxa-bundle", artifacts);
+
+        let urls = vec![
+            spawn_mock_server(enc.clone(), true, 0).await,
+            spawn_mock_server(dec.clone(), true, 0).await,
+            spawn_mock_server(cfg.clone(), true, 0).await,
+        ];
+
+        let mut events = Vec::new();
+        let info = mgr
+            .download_from_urls(&Client::new(), &model, &urls, |ev| events.push(ev))
+            .await
+            .expect("multi-file download should succeed");
+
+        assert!(info.installed);
+        assert_eq!(info.engine_kind, EngineKind::PaxaOnnx);
+        assert_eq!(info.license_id, "CC-BY-SA-4.0");
+        assert_eq!(info.license_notice.as_deref(), Some("Attribution required"));
+        assert!(mgr.is_model_installed(&model));
+
+        let bdir = mgr.bundle_dir(model.id);
+        assert_eq!(fs::read(bdir.join("encoder.onnx")).unwrap(), enc);
+        assert_eq!(fs::read(bdir.join("decoder.onnx")).unwrap(), dec);
+        assert_eq!(fs::read(bdir.join("config.json")).unwrap(), cfg);
+        assert!(!bdir.join("encoder.onnx.part").exists());
+        assert_eq!(events.last().unwrap().state, LocalModelProgressState::Ready);
+
+        // Hold an open handle in loaded_slot and verify delete unloads & removes the whole dir.
+        let open_file = File::open(bdir.join("encoder.onnx")).unwrap();
+        mgr.set_loaded_slot(
+            model.id.to_string(),
+            "onnx-cpu".to_string(),
+            None,
+            Arc::new(open_file),
+        );
+        mgr.delete_catalog_model(&model, false)
+            .expect("bundle delete should unload and remove dir");
+        assert!(!bdir.exists());
+        assert!(!mgr.is_model_installed(&model));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_file_bundle_sha256_mismatch_rolls_back_entire_bundle() {
+        let dir = temp_models_dir("bundle_badsha");
+        let mgr = ModelManager::with_dir(dir.clone());
+
+        let file1 = vec![0xAAu8; 4 * 1024];
+        let file2 = vec![0xBBu8; 4 * 1024];
+        let file3 = vec![0xCCu8; 512];
+
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([
+            ModelArtifact {
+                remote_path: "front.onnx",
+                local_name: "front.onnx",
+                size_bytes: file1.len() as u64,
+                sha256: sha256_hex(&file1),
+            },
+            ModelArtifact {
+                remote_path: "reader.onnx",
+                local_name: "reader.onnx",
+                size_bytes: file2.len() as u64,
+                // Deliberate mismatch on the second artifact
+                sha256: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            },
+            ModelArtifact {
+                remote_path: "config.json",
+                local_name: "config.json",
+                size_bytes: file3.len() as u64,
+                sha256: sha256_hex(&file3),
+            },
+        ]));
+        let model = multi_file_test_model("test-paxa-badsha", artifacts);
+
+        let urls = vec![
+            spawn_mock_server(file1, true, 0).await,
+            spawn_mock_server(file2, true, 0).await,
+            spawn_mock_server(file3, true, 0).await,
+        ];
+
+        let err = mgr
+            .download_from_urls(&Client::new(), &model, &urls, |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("SHA-256"), "unexpected error: {err}");
+        assert!(err.contains("reader.onnx"), "error should name offending file: {err}");
+        assert!(!mgr.is_model_installed(&model));
+        assert!(
+            !mgr.bundle_dir(model.id).exists(),
+            "bundle directory must be rolled back on SHA-256 mismatch"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn multi_file_bundle_size_mismatch_rolls_back_entire_bundle() {
+        let dir = temp_models_dir("bundle_badsize");
+        let mgr = ModelManager::with_dir(dir.clone());
+
+        let actual = vec![0x55u8; 1024];
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([ModelArtifact {
+            remote_path: "encoder.onnx",
+            local_name: "encoder.onnx",
+            size_bytes: 2048, // Server returns only 1024 bytes
+            sha256: sha256_hex(&actual),
+        }]));
+        let model = multi_file_test_model("test-paxa-badsize", artifacts);
+        let url = spawn_mock_server(actual, true, 0).await;
+
+        let err = mgr
+            .download_from_urls(&Client::new(), &model, &[url], |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("encoder.onnx"), "unexpected error: {err}");
+        assert!(!mgr.bundle_dir(model.id).exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

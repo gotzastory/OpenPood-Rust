@@ -4,6 +4,8 @@ export type SttEngine = "cloud" | "local";
 
 export type ComputeDevice = "auto" | "gpu" | "cpu";
 
+export type LocalEngineKind = "whisperGgml" | "paxaOnnx" | "fastConformerOnnx";
+
 export interface LocalModelInfo {
   id: string;
   filename: string;
@@ -16,6 +18,11 @@ export interface LocalModelInfo {
   downloading: boolean;
   partialBytes: number;
   filePath?: string;
+  engineKind?: LocalEngineKind;
+  licenseId?: string;
+  licenseAttribution?: string;
+  licenseSourceUrl?: string;
+  licenseNotice?: string;
 }
 
 export type LocalModelProgressState =

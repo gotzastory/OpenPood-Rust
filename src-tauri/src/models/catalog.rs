@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 pub const DEFAULT_LOCAL_MODEL_ID: &str = "large-v3-turbo-q5_0";
@@ -14,6 +15,33 @@ pub const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     DISTILL_TH_WHISPER_PREFIX,
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EngineKind {
+    WhisperGgml,
+    PaxaOnnx,
+    FastConformerOnnx,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelArtifact {
+    /// Path relative to `CatalogModel.repo_prefix` on Hugging Face (e.g. "onnx/encoder.onnx").
+    pub remote_path: &'static str,
+    /// Relative filename stored inside the bundle directory `models/<model_id>/`.
+    /// Must be a single safe filename without path separators.
+    pub local_name: &'static str,
+    pub size_bytes: u64,
+    pub sha256: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelLicense {
+    pub id: &'static str,
+    pub attribution: &'static str,
+    pub source_url: &'static str,
+    pub notice: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CatalogModel {
     pub id: &'static str,
@@ -23,10 +51,42 @@ pub struct CatalogModel {
     pub description: &'static str,
     pub size_bytes: u64,
     pub ram_mb: u32,
-    pub sha256: &'static str,
     pub recommended: bool,
     pub forced_language: Option<&'static str>,
+    pub engine_kind: EngineKind,
+    pub artifacts: &'static [ModelArtifact],
+    pub license: ModelLicense,
 }
+
+impl CatalogModel {
+    /// Whisper single-file `.bin` models keep their legacy flat file layout (`models/<id>.bin`)
+    /// for 100% backward compatibility with existing user downloads.
+    /// Multi-file bundles and ONNX models use a dedicated directory (`models/<id>/`).
+    pub const fn uses_bundle_dir(&self) -> bool {
+        self.artifacts.len() > 1 || !matches!(self.engine_kind, EngineKind::WhisperGgml)
+    }
+}
+
+const WHISPER_MIT_LICENSE: ModelLicense = ModelLicense {
+    id: "MIT",
+    attribution: "OpenAI Whisper / ggerganov/whisper.cpp",
+    source_url: "https://huggingface.co/ggerganov/whisper.cpp",
+    notice: None,
+};
+
+const TYPHOON_WHISPER_LICENSE: ModelLicense = ModelLicense {
+    id: "Apache-2.0",
+    attribution: "SCB 10X Typhoon / JoaoZaokk",
+    source_url: "https://huggingface.co/JoaoZaokk/typhoon-whisper-turbo-ggml",
+    notice: None,
+};
+
+const DISTILL_TH_WHISPER_LICENSE: ModelLicense = ModelLicense {
+    id: "MIT",
+    attribution: "Biodatlab / ohmeet-com",
+    source_url: "https://huggingface.co/ohmeet-com/distill-whisper-th-large-v3-ggml",
+    notice: None,
+};
 
 /// Official GGML models from ggerganov/whisper.cpp and verified Thai GGML repos.
 /// Sizes and SHA-256 digests are pinned from the Hugging Face LFS tree.
@@ -39,9 +99,16 @@ pub const CATALOG: &[CatalogModel] = &[
         description: "แม่นยำสูงทั้งภาษาไทยและคำทับศัพท์อังกฤษ เร็วและคุ้มค่าที่สุดสำหรับ RTX 3050 4 GB และ CPU 6+ cores",
         size_bytes: 574_041_195,
         ram_mb: 1200,
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         recommended: true,
         forced_language: None,
+        engine_kind: EngineKind::WhisperGgml,
+        artifacts: &[ModelArtifact {
+            remote_path: "ggml-large-v3-turbo-q5_0.bin",
+            local_name: "ggml-large-v3-turbo-q5_0.bin",
+            size_bytes: 574_041_195,
+            sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+        }],
+        license: WHISPER_MIT_LICENSE,
     },
     CatalogModel {
         id: "small-q5_1",
@@ -51,9 +118,16 @@ pub const CATALOG: &[CatalogModel] = &[
         description: "ขนาดเบา ดาวน์โหลดไว เหมาะกับเครื่อง RAM 8 GB หรือโหมด CPU-only",
         size_bytes: 190_085_487,
         ram_mb: 500,
-        sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
         recommended: false,
         forced_language: None,
+        engine_kind: EngineKind::WhisperGgml,
+        artifacts: &[ModelArtifact {
+            remote_path: "ggml-small-q5_1.bin",
+            local_name: "ggml-small-q5_1.bin",
+            size_bytes: 190_085_487,
+            sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        }],
+        license: WHISPER_MIT_LICENSE,
     },
     CatalogModel {
         id: "large-v3-turbo-q8_0",
@@ -63,9 +137,16 @@ pub const CATALOG: &[CatalogModel] = &[
         description: "ความแม่นยำสูงสุดในตระกูล Turbo (~99.9% ของ FP16) ใช้ VRAM/RAM มากขึ้นเล็กน้อย",
         size_bytes: 874_188_075,
         ram_mb: 1600,
-        sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
         recommended: false,
         forced_language: None,
+        engine_kind: EngineKind::WhisperGgml,
+        artifacts: &[ModelArtifact {
+            remote_path: "ggml-large-v3-turbo-q8_0.bin",
+            local_name: "ggml-large-v3-turbo-q8_0.bin",
+            size_bytes: 874_188_075,
+            sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+        }],
+        license: WHISPER_MIT_LICENSE,
     },
     CatalogModel {
         id: "typhoon-whisper-turbo-q5_0",
@@ -75,9 +156,16 @@ pub const CATALOG: &[CatalogModel] = &[
         description: "โมเดลเฉพาะภาษาไทย (Typhoon) แม่นยำสูงสำหรับภาษาไทยและสำเนียงไทย · ล็อกภาษาไทยอัตโนมัติ",
         size_bytes: 574_041_195,
         ram_mb: 1200,
-        sha256: "2ffbb16719beda21f92f351ce66cef1e65cc2996b78556d1f77cbcc94ab88e67",
         recommended: false,
         forced_language: Some("th"),
+        engine_kind: EngineKind::WhisperGgml,
+        artifacts: &[ModelArtifact {
+            remote_path: "ggml-typhoon-whisper-turbo-q5_0.bin",
+            local_name: "ggml-typhoon-whisper-turbo-q5_0.bin",
+            size_bytes: 574_041_195,
+            sha256: "2ffbb16719beda21f92f351ce66cef1e65cc2996b78556d1f77cbcc94ab88e67",
+        }],
+        license: TYPHOON_WHISPER_LICENSE,
     },
     CatalogModel {
         id: "distill-whisper-th-large-v3-q8_0",
@@ -87,9 +175,16 @@ pub const CATALOG: &[CatalogModel] = &[
         description: "โมเดลเฉพาะภาษาไทยแบบ Distilled (Q8_0) เน้นความละเอียดสูงสำหรับภาษาไทย · ล็อกภาษาไทยอัตโนมัติ",
         size_bytes: 874_188_075,
         ram_mb: 1600,
-        sha256: "c482cc6a3079844e8d8712fe0b048bec25d1751b3c289d1da07d570be67c3d32",
         recommended: false,
         forced_language: Some("th"),
+        engine_kind: EngineKind::WhisperGgml,
+        artifacts: &[ModelArtifact {
+            remote_path: "ggml-distill-th-large-v3-q8_0.bin",
+            local_name: "ggml-distill-th-large-v3-q8_0.bin",
+            size_bytes: 874_188_075,
+            sha256: "c482cc6a3079844e8d8712fe0b048bec25d1751b3c289d1da07d570be67c3d32",
+        }],
+        license: DISTILL_TH_WHISPER_LICENSE,
     },
 ];
 
@@ -97,20 +192,31 @@ pub fn find_model(id: &str) -> Option<&'static CatalogModel> {
     CATALOG.iter().find(|m| m.id == id)
 }
 
-pub fn download_url(model: &CatalogModel) -> String {
-    format!("{}{}", model.repo_prefix, model.filename)
+pub fn artifact_download_url(model: &CatalogModel, artifact: &ModelArtifact) -> String {
+    format!("{}{}", model.repo_prefix, artifact.remote_path)
 }
 
 pub fn validate_download_url(raw: &str) -> Result<(), String> {
+    validate_download_url_against(raw, ALLOWED_DOWNLOAD_PREFIXES, CATALOG)
+}
+
+pub(crate) fn validate_download_url_against(
+    raw: &str,
+    allowed_prefixes: &[&str],
+    catalog: &[CatalogModel],
+) -> Result<(), String> {
     let parsed = Url::parse(raw).map_err(|_| "URL ดาวน์โหลดโมเดลไม่ถูกต้อง".to_string())?;
     if parsed.scheme() != "https" {
         return Err("อนุญาตเฉพาะลิงก์ดาวน์โหลดแบบ HTTPS เท่านั้น".to_string());
+    }
+    if parsed.host_str() != Some("huggingface.co") {
+        return Err("URL ดาวน์โหลดโมเดลไม่อยู่ใน allowlist บน Hugging Face".to_string());
     }
     if parsed.query().is_some() || parsed.fragment().is_some() {
         return Err("URL ดาวน์โหลดโมเดลไม่อยู่ในรายการที่อนุญาต".to_string());
     }
     let normalized = parsed.as_str();
-    let Some(matched_prefix) = ALLOWED_DOWNLOAD_PREFIXES
+    let Some(matched_prefix) = allowed_prefixes
         .iter()
         .copied()
         .find(|prefix| normalized.starts_with(prefix))
@@ -118,13 +224,19 @@ pub fn validate_download_url(raw: &str) -> Result<(), String> {
         return Err("URL ดาวน์โหลดโมเดลไม่อยู่ใน allowlist บน Hugging Face".to_string());
     };
     let tail = &normalized[matched_prefix.len()..];
-    if tail.is_empty() || tail.contains('/') || tail.contains("..") {
+    if tail.is_empty()
+        || tail.starts_with('/')
+        || tail.ends_with('/')
+        || tail.contains("//")
+        || tail.contains('\\')
+        || tail.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
         return Err("ชื่อไฟล์ใน URL ดาวน์โหลดไม่ถูกต้อง".to_string());
     }
-    if !CATALOG
-        .iter()
-        .any(|m| m.repo_prefix == matched_prefix && m.filename == tail)
-    {
+    if !catalog.iter().any(|m| {
+        m.repo_prefix == matched_prefix
+            && m.artifacts.iter().any(|a| a.remote_path == tail)
+    }) {
         return Err("ไม่อนุญาตให้ดาวน์โหลดไฟล์นอกรายการ catalog".to_string());
     }
     Ok(())
@@ -140,9 +252,18 @@ mod tests {
         let default = find_model(DEFAULT_LOCAL_MODEL_ID).expect("default model present");
         assert!(default.recommended);
         for m in CATALOG {
-            assert_eq!(m.sha256.len(), 64, "sha256 must be 64 hex chars for {}", m.id);
-            assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit()));
-            assert!(validate_download_url(&download_url(m)).is_ok());
+            assert!(!m.artifacts.is_empty(), "model {} must declare artifacts", m.id);
+            let sum: u64 = m.artifacts.iter().map(|a| a.size_bytes).sum();
+            assert_eq!(sum, m.size_bytes, "size_bytes sum mismatch for {}", m.id);
+            assert!(!m.license.id.is_empty());
+            assert!(!m.license.attribution.is_empty());
+            assert!(m.license.source_url.starts_with("https://"));
+            for art in m.artifacts {
+                assert_eq!(art.sha256.len(), 64, "sha256 must be 64 hex chars for {}", m.id);
+                assert!(art.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+                assert!(!art.local_name.contains('/') && !art.local_name.contains('\\'));
+                assert!(validate_download_url(&artifact_download_url(m, art)).is_ok());
+            }
         }
         assert_eq!(
             find_model("typhoon-whisper-turbo-q5_0").and_then(|m| m.forced_language),
@@ -173,5 +294,69 @@ mod tests {
         ] {
             assert!(validate_download_url(bad).is_err(), "should reject {bad}");
         }
+    }
+
+    #[test]
+    fn multi_file_bundle_allowlist_supports_nested_paths_and_rejects_traversal() {
+        const TEST_PREFIX: &str = "https://huggingface.co/example/thai-onnx/resolve/main/";
+        const TEST_ARTIFACTS: &[ModelArtifact] = &[
+            ModelArtifact {
+                remote_path: "onnx/encoder.onnx",
+                local_name: "encoder.onnx",
+                size_bytes: 100,
+                sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+            ModelArtifact {
+                remote_path: "config.json",
+                local_name: "config.json",
+                size_bytes: 20,
+                sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            },
+        ];
+        const TEST_CATALOG: &[CatalogModel] = &[CatalogModel {
+            id: "test-onnx-bundle",
+            filename: "test-onnx-bundle",
+            repo_prefix: TEST_PREFIX,
+            label: "Test ONNX",
+            description: "Test",
+            size_bytes: 120,
+            ram_mb: 256,
+            recommended: false,
+            forced_language: Some("th"),
+            engine_kind: EngineKind::PaxaOnnx,
+            artifacts: TEST_ARTIFACTS,
+            license: ModelLicense {
+                id: "CC-BY-SA-4.0",
+                attribution: "Example",
+                source_url: "https://huggingface.co/example/thai-onnx",
+                notice: None,
+            },
+        }];
+
+        assert!(TEST_CATALOG[0].uses_bundle_dir());
+        assert!(validate_download_url_against(
+            "https://huggingface.co/example/thai-onnx/resolve/main/onnx/encoder.onnx",
+            &[TEST_PREFIX],
+            TEST_CATALOG
+        )
+        .is_ok());
+        assert!(validate_download_url_against(
+            "https://huggingface.co/example/thai-onnx/resolve/main/config.json",
+            &[TEST_PREFIX],
+            TEST_CATALOG
+        )
+        .is_ok());
+        assert!(validate_download_url_against(
+            "https://huggingface.co/example/thai-onnx/resolve/main/onnx/../secret.bin",
+            &[TEST_PREFIX],
+            TEST_CATALOG
+        )
+        .is_err());
+        assert!(validate_download_url_against(
+            "https://huggingface.co/example/thai-onnx/resolve/main/other.onnx",
+            &[TEST_PREFIX],
+            TEST_CATALOG
+        )
+        .is_err());
     }
 }

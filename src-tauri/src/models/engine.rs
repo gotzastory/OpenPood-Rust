@@ -1,11 +1,14 @@
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use ort::environment::Environment;
+use ort::session::builder::GraphOptimizationLevel;
+use ort::session::Session;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-use super::catalog::find_model;
+use super::catalog::{find_model, EngineKind};
 use super::manager::ModelManager;
 use crate::storage::settings::ComputeDevice;
 
@@ -307,6 +310,111 @@ fn load_with_fallback(
     }
 }
 
+/// CPU-only ONNX Runtime (`ort`) backend entry point.
+/// Phase 1 provides the verified runtime session builder, single-slot `LoadedSlot` compatibility,
+/// and dispatcher wiring; Phase 2/3 plug in Paxa PoopeyASR-50M and FastConformer pipelines.
+pub struct OnnxEngine {
+    manager: Arc<ModelManager>,
+    engine_kind: EngineKind,
+}
+
+impl OnnxEngine {
+    pub fn new(manager: Arc<ModelManager>, engine_kind: EngineKind) -> Self {
+        Self {
+            manager,
+            engine_kind,
+        }
+    }
+
+    pub fn cpu_threads() -> usize {
+        std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(4)
+    }
+
+    fn shared_environment() -> Result<&'static Environment, String> {
+        static ENV: OnceLock<Result<Environment, String>> = OnceLock::new();
+        ENV.get_or_init(|| {
+            ort::init()
+                .with_name("openpood-local-stt")
+                .build()
+                .map_err(|e| format!("เริ่มต้น ONNX Runtime environment ไม่สำเร็จ: {e}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+    }
+
+    /// Creates a CPU-only ONNX Runtime `SessionBuilder` tuned for local edge ASR.
+    pub fn create_cpu_session_builder() -> Result<ort::session::builder::SessionBuilder, String> {
+        let env = Self::shared_environment()?;
+        let builder = Session::builder(env)
+            .map_err(|e| format!("เริ่มต้น ONNX Runtime ไม่สำเร็จ: {e}"))?;
+        let builder = builder
+            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .map_err(|e| format!("ตั้งค่า ONNX optimization level ไม่สำเร็จ: {e}"))?;
+        builder
+            .with_intra_threads(Self::cpu_threads())
+            .map_err(|e| format!("ตั้งค่าจำนวนเธรด ONNX Runtime ไม่สำเร็จ: {e}"))
+    }
+}
+
+impl LocalSttBackend for OnnxEngine {
+    async fn transcribe(&self, req: LocalTranscribeRequest) -> Result<String, String> {
+        if req.abort.load(Ordering::SeqCst) {
+            return Err("ยกเลิกการทำงานแล้ว".to_string());
+        }
+        let Some(model) = find_model(&req.model_id) else {
+            return Err(format!("ไม่พบโมเดลออฟไลน์ '{}' ในรายการ", req.model_id));
+        };
+        if !self.manager.is_model_installed(model) {
+            return Err(format!(
+                "ยังไม่ได้ดาวน์โหลดโมเดลออฟไลน์ '{}' กรุณาเปิดหน้าตั้งค่าเพื่อดาวน์โหลดก่อนใช้งาน",
+                req.model_id
+            ));
+        }
+        let _builder = Self::create_cpu_session_builder()?;
+        Err(format!(
+            "เอนจิน ONNX ({:?}) เตรียมพร้อมในเฟสถัดไป",
+            self.engine_kind
+        ))
+    }
+}
+
+/// Top-level local STT backend dispatcher routing requests by `CatalogModel.engine_kind`.
+pub struct LocalSttDispatcher {
+    manager: Arc<ModelManager>,
+}
+
+impl LocalSttDispatcher {
+    pub fn new(manager: Arc<ModelManager>) -> Self {
+        Self { manager }
+    }
+
+    pub fn resolve_engine_kind(model_id: &str) -> Result<EngineKind, String> {
+        find_model(model_id)
+            .map(|m| m.engine_kind)
+            .ok_or_else(|| format!("ไม่พบโมเดลออฟไลน์ '{model_id}' ในรายการ"))
+    }
+}
+
+impl LocalSttBackend for LocalSttDispatcher {
+    async fn transcribe(&self, req: LocalTranscribeRequest) -> Result<String, String> {
+        let engine_kind = Self::resolve_engine_kind(&req.model_id)?;
+        match engine_kind {
+            EngineKind::WhisperGgml => {
+                WhisperEngine::new(self.manager.clone())
+                    .transcribe(req)
+                    .await
+            }
+            EngineKind::PaxaOnnx | EngineKind::FastConformerOnnx => {
+                OnnxEngine::new(self.manager.clone(), engine_kind)
+                    .transcribe(req)
+                    .await
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +496,141 @@ mod tests {
             resolve_inference_language("large-v3-turbo-q5_0", Some("en")).as_deref(),
             Some("en")
         );
+    }
+
+    fn pb_len_delim(field_num: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(payload.len() + 4);
+        out.push((field_num << 3) | 2);
+        let mut n = payload.len();
+        loop {
+            let mut byte = (n & 0x7f) as u8;
+            n >>= 7;
+            if n != 0 {
+                byte |= 0x80;
+            }
+            out.push(byte);
+            if n == 0 {
+                break;
+            }
+        }
+        out.extend_from_slice(payload);
+        out
+    }
+
+    /// Builds a minimal valid ONNX IR v7 / opset 11 Identity graph (`float32[2] -> float32[2]`).
+    fn minimal_onnx_identity_model() -> Vec<u8> {
+        let mut node = Vec::new();
+        node.extend_from_slice(&pb_len_delim(1, b"x"));
+        node.extend_from_slice(&pb_len_delim(2, b"y"));
+        node.extend_from_slice(&pb_len_delim(4, b"Identity"));
+
+        let value_info = |name: &[u8]| {
+            let dim = vec![0x08, 0x02]; // dim_value = 2
+            let shape = pb_len_delim(1, &dim);
+            let mut tensor_type = vec![0x08, 0x01]; // elem_type = FLOAT (1)
+            tensor_type.extend_from_slice(&pb_len_delim(2, &shape));
+            let type_proto = pb_len_delim(1, &tensor_type);
+            let mut vi = pb_len_delim(1, name);
+            vi.extend_from_slice(&pb_len_delim(2, &type_proto));
+            vi
+        };
+
+        let mut graph = Vec::new();
+        graph.extend_from_slice(&pb_len_delim(1, &node));
+        graph.extend_from_slice(&pb_len_delim(2, b"identity_graph"));
+        graph.extend_from_slice(&pb_len_delim(11, &value_info(b"x")));
+        graph.extend_from_slice(&pb_len_delim(12, &value_info(b"y")));
+
+        let opset = vec![0x10, 0x0B]; // version = 11
+
+        let mut model = vec![0x08, 0x07]; // ir_version = 7
+        model.extend_from_slice(&pb_len_delim(7, &graph));
+        model.extend_from_slice(&pb_len_delim(8, &opset));
+        model
+    }
+
+    #[test]
+    fn ort_cpu_session_loads_runs_identity_model_and_fits_loaded_slot() {
+        let model_bytes = minimal_onnx_identity_model();
+        let mut session = OnnxEngine::create_cpu_session_builder()
+            .expect("create CPU session builder")
+            .commit_from_memory(&model_bytes)
+            .expect("load minimal ONNX identity model on CPU");
+
+        let input = ort::value::Tensor::from_array(([2usize], vec![1.5f32, -2.25f32]))
+            .expect("create input tensor");
+        let outputs = session
+            .run(ort::inputs!["x" => input])
+            .expect("run ONNX identity inference");
+        let (shape, data) = outputs["y"]
+            .try_extract_tensor::<f32>()
+            .expect("extract f32 output tensor");
+        assert_eq!(&**shape, &[2i64]);
+        assert_eq!(data, &[1.5f32, -2.25f32]);
+        drop(outputs);
+
+        // Prove an ONNX Session fits in ModelManager's type-erased single LoadedSlot.
+        let dir = std::env::temp_dir().join(format!("openpood_ort_slot_{}", uuid::Uuid::new_v4()));
+        let mgr = ModelManager::with_dir(dir);
+        let boxed: Arc<parking_lot::Mutex<Session>> = Arc::new(parking_lot::Mutex::new(session));
+        mgr.set_loaded_slot(
+            "test-onnx".to_string(),
+            "onnx-cpu".to_string(),
+            None,
+            boxed,
+        );
+        let (handle, backend) = mgr
+            .get_loaded_handle("test-onnx", Some("onnx-cpu"))
+            .expect("slot should return stored ONNX session");
+        assert_eq!(backend, "onnx-cpu");
+        assert!(handle.downcast::<parking_lot::Mutex<Session>>().is_ok());
+        assert!(mgr.unload_model());
+        assert!(mgr.runtime_info().loaded_model_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn dispatcher_routes_whisper_models_and_rejects_unknown_id() {
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("large-v3-turbo-q5_0"),
+            Ok(EngineKind::WhisperGgml)
+        );
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("typhoon-whisper-turbo-q5_0"),
+            Ok(EngineKind::WhisperGgml)
+        );
+        assert!(LocalSttDispatcher::resolve_engine_kind("non-existent-model").is_err());
+
+        let dir = std::env::temp_dir().join(format!("openpood_disp_{}", uuid::Uuid::new_v4()));
+        let mgr = Arc::new(ModelManager::with_dir(dir));
+        let dispatcher = LocalSttDispatcher::new(mgr);
+
+        // Unknown model ID fails immediately at dispatcher boundary.
+        let err = dispatcher
+            .transcribe(LocalTranscribeRequest {
+                model_id: "unknown-model".to_string(),
+                compute_device: ComputeDevice::Cpu,
+                language: None,
+                initial_prompt: String::new(),
+                samples: vec![0.0; 160],
+                abort: Arc::new(AtomicBool::new(false)),
+            })
+            .await
+            .unwrap_err();
+        assert!(err.contains("ไม่พบโมเดลออฟไลน์"));
+
+        // Known Whisper model not downloaded yet routes to WhisperEngine and reports not installed.
+        let err = dispatcher
+            .transcribe(LocalTranscribeRequest {
+                model_id: "small-q5_1".to_string(),
+                compute_device: ComputeDevice::Cpu,
+                language: None,
+                initial_prompt: String::new(),
+                samples: vec![0.0; 160],
+                abort: Arc::new(AtomicBool::new(false)),
+            })
+            .await
+            .unwrap_err();
+        assert!(err.contains("ยังไม่ได้ดาวน์โหลดโมเดลออฟไลน์"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use crate::models::{LocalSttBackend, LocalTranscribeRequest, ModelManager, WhisperEngine};
+use crate::models::{LocalSttBackend, LocalSttDispatcher, LocalTranscribeRequest, ModelManager};
 use crate::storage::settings::AppSettings;
 
 use super::provider::ProviderRequestError;
@@ -12,7 +12,21 @@ const REQUIRED_SAMPLE_RATE: u32 = 16_000;
 const REQUIRED_CHANNELS: u16 = 1;
 const REQUIRED_BITS_PER_SAMPLE: u16 = 16;
 
-/// Parses a 16 kHz, mono, 16-bit PCM WAV byte slice into Whisper-ready f32 samples.
+/// Converts 16-bit signed little-endian PCM bytes into normalized `[-1.0, 1.0)` f32 samples.
+/// Backend-agnostic so Whisper, ONNX, and future local engines share the same audio front-end.
+pub fn pcm16_le_bytes_to_f32(data: &[u8]) -> Result<Vec<f32>, String> {
+    if data.is_empty() || data.len() % 2 != 0 {
+        return Err("ข้อมูลเสียง PCM ในไฟล์ WAV ว่างหรือขนาดไม่ถูกต้อง".to_string());
+    }
+    let mut samples = Vec::with_capacity(data.len() / 2);
+    for pair in data.chunks_exact(2) {
+        let s = i16::from_le_bytes([pair[0], pair[1]]);
+        samples.push(f32::from(s) / 32768.0);
+    }
+    Ok(samples)
+}
+
+/// Parses a 16 kHz, mono, 16-bit PCM WAV byte slice into normalized f32 samples.
 pub fn parse_wav_pcm16_mono_16khz(wav: &[u8]) -> Result<Vec<f32>, String> {
     if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
         return Err("ไฟล์เสียงไม่ใช่รูปแบบ WAV ที่ถูกต้อง".to_string());
@@ -70,20 +84,7 @@ pub fn parse_wav_pcm16_mono_16khz(wav: &[u8]) -> Result<Vec<f32>, String> {
         return Err("ไม่พบข้อมูลรูปแบบเสียง (fmt chunk) ในไฟล์ WAV".to_string());
     }
     let data = pcm_bytes.ok_or_else(|| "ไม่พบข้อมูลเสียง (data chunk) ในไฟล์ WAV".to_string())?;
-    if data.is_empty() || data.len() % 2 != 0 {
-        return Err("ข้อมูลเสียง PCM ในไฟล์ WAV ว่างหรือขนาดไม่ถูกต้อง".to_string());
-    }
-
-    let sample_count = data.len() / 2;
-    let mut pcm_i16 = Vec::with_capacity(sample_count);
-    for pair in data.chunks_exact(2) {
-        pcm_i16.push(i16::from_le_bytes([pair[0], pair[1]]));
-    }
-
-    let mut samples = vec![0.0f32; sample_count];
-    whisper_rs::convert_integer_to_float_audio(&pcm_i16, &mut samples)
-        .map_err(|e| format!("แปลงสัญญาณเสียง PCM เป็น float ไม่สำเร็จ: {e:?}"))?;
-    Ok(samples)
+    pcm16_le_bytes_to_f32(data)
 }
 
 pub async fn transcribe_local(
@@ -115,7 +116,7 @@ pub async fn transcribe_local(
         Some(settings.language.trim().to_string())
     };
 
-    let engine = WhisperEngine::new(manager);
+    let engine = LocalSttDispatcher::new(manager);
     let raw = engine
         .transcribe(LocalTranscribeRequest {
             model_id: settings.local_model_id.clone(),
@@ -176,6 +177,24 @@ mod tests {
         assert!((samples[1] - 0.5).abs() < 1e-3);
         assert!((samples[2] + 0.5).abs() < 1e-3);
         assert!(samples[3] > 0.99);
+    }
+
+    #[test]
+    fn pcm16_le_bytes_to_f32_handles_bounds_and_invalid_lengths() {
+        let mut bytes = Vec::new();
+        for v in [i16::MIN, -16384, 0, 16384, i16::MAX] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        let samples = pcm16_le_bytes_to_f32(&bytes).expect("valid pcm16");
+        assert_eq!(samples.len(), 5);
+        assert!((samples[0] + 1.0).abs() < 1e-6);
+        assert!((samples[1] + 0.5).abs() < 1e-6);
+        assert!((samples[2] - 0.0).abs() < 1e-6);
+        assert!((samples[3] - 0.5).abs() < 1e-6);
+        assert!(samples[4] > 0.9999 && samples[4] < 1.0);
+
+        assert!(pcm16_le_bytes_to_f32(&[]).is_err());
+        assert!(pcm16_le_bytes_to_f32(&[0x01, 0x02, 0x03]).is_err());
     }
 
     #[test]
