@@ -10,6 +10,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use super::catalog::{find_model, EngineKind};
 use super::manager::ModelManager;
+use super::onnx_fastconformer::FastConformerSessions;
 use super::onnx_paxa::PaxaSessions;
 use crate::storage::settings::ComputeDevice;
 
@@ -421,8 +422,50 @@ impl LocalSttBackend for OnnxEngine {
                 .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
             }
             EngineKind::FastConformerOnnx => {
-                let _builder = Self::create_cpu_session_builder()?;
-                Err("เอนจิน FastConformer ONNX เตรียมพร้อมในเฟสถัดไป (Phase 3)".to_string())
+                let manager = self.manager.clone();
+                let bundle_dir = manager.bundle_dir(model.id);
+                let model_id = req.model_id.clone();
+                tokio::task::spawn_blocking(move || -> Result<String, String> {
+                    let sessions_arc: Arc<parking_lot::Mutex<FastConformerSessions>> =
+                        if let Some((handle, _backend)) =
+                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
+                        {
+                            if let Ok(s) =
+                                handle.downcast::<parking_lot::Mutex<FastConformerSessions>>()
+                            {
+                                s
+                            } else {
+                                manager.unload_model();
+                                let loaded = Arc::new(parking_lot::Mutex::new(
+                                    FastConformerSessions::load(&bundle_dir)?,
+                                ));
+                                manager.set_loaded_slot(
+                                    model_id.clone(),
+                                    "onnx-cpu".to_string(),
+                                    None,
+                                    loaded.clone(),
+                                );
+                                loaded
+                            }
+                        } else {
+                            manager.unload_model();
+                            let loaded = Arc::new(parking_lot::Mutex::new(
+                                FastConformerSessions::load(&bundle_dir)?,
+                            ));
+                            manager.set_loaded_slot(
+                                model_id.clone(),
+                                "onnx-cpu".to_string(),
+                                None,
+                                loaded.clone(),
+                            );
+                            loaded
+                        };
+
+                    let mut guard = sessions_arc.lock();
+                    guard.transcribe(&req.samples, &req.abort)
+                })
+                .await
+                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
             }
             EngineKind::WhisperGgml => {
                 Err("โมเดล Whisper ต้องรันผ่าน WhisperEngine".to_string())
@@ -652,6 +695,14 @@ mod tests {
         assert_eq!(
             LocalSttDispatcher::resolve_engine_kind("paxa-poopeyasr-50m-int8"),
             Ok(EngineKind::PaxaOnnx)
+        );
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("typhoon-asr-edge-int8"),
+            Ok(EngineKind::FastConformerOnnx)
+        );
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("openthai2.1-asr-edge"),
+            Ok(EngineKind::FastConformerOnnx)
         );
         assert!(LocalSttDispatcher::resolve_engine_kind("non-existent-model").is_err());
 

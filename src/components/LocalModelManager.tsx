@@ -74,6 +74,22 @@ const KNOWN_MODEL_META: Record<string, ModelDisplayMeta> = {
       { text: "ONNX Edge (CPU)" },
     ],
   },
+  "typhoon-asr-edge-int8": {
+    sizeLabel: "~44 MB",
+    memoryLabel: "RAM ~0.2–0.3 GB (CPU)",
+    badges: [
+      { text: "เฉพาะภาษาไทย", accent: true },
+      { text: "ONNX Edge (CPU)" },
+    ],
+  },
+  "openthai2.1-asr-edge": {
+    sizeLabel: "~141 MB",
+    memoryLabel: "RAM ~0.3–0.4 GB (CPU)",
+    badges: [
+      { text: "เฉพาะภาษาไทย", accent: true },
+      { text: "ONNX Edge (CPU)" },
+    ],
+  },
 };
 
 export function formatMb(bytes: number): string {

@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod engine;
 pub mod manager;
+pub mod onnx_fastconformer;
 pub mod onnx_paxa;
 
 pub use catalog::{find_model, DEFAULT_LOCAL_MODEL_ID};

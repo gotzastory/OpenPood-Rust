@@ -10,12 +10,18 @@ pub const DISTILL_TH_WHISPER_PREFIX: &str =
     "https://huggingface.co/ohmeet-com/distill-whisper-th-large-v3-ggml/resolve/main/";
 pub const PAXA_POOPEY_ONNX_PREFIX: &str =
     "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx/resolve/main/";
+pub const TYPHOON_EDGE_ONNX_PREFIX: &str =
+    "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx/resolve/main/";
+pub const OPENTHAI21_EDGE_ONNX_PREFIX: &str =
+    "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205/resolve/main/";
 
 pub const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     WHISPER_CPP_PREFIX,
     TYPHOON_WHISPER_PREFIX,
     DISTILL_TH_WHISPER_PREFIX,
     PAXA_POOPEY_ONNX_PREFIX,
+    TYPHOON_EDGE_ONNX_PREFIX,
+    OPENTHAI21_EDGE_ONNX_PREFIX,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +103,74 @@ const PAXA_POOPEY_LICENSE: ModelLicense = ModelLicense {
     source_url: "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
     notice: Some("น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา Paxa Labs / PyThaiNLP)"),
 };
+
+const TYPHOON_EDGE_LICENSE: ModelLicense = ModelLicense {
+    id: "CC-BY-SA-4.0",
+    attribution: "SCB 10X Typhoon / PyThaiNLP",
+    source_url: "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx",
+    notice: Some("น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา SCB 10X Typhoon / PyThaiNLP)"),
+};
+
+const OPENTHAI21_EDGE_LICENSE: ModelLicense = ModelLicense {
+    id: "OpenThai Community 1.0 (< $10M/yr)",
+    attribution: "iApp Technology / OpenThai",
+    source_url: "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205",
+    notice: Some("ใช้ฟรีรวมเชิงพาณิชย์สำหรับองค์กรที่มีรายได้/งบประมาณไม่เกิน $10M USD/ปี (OpenThai Community License 1.0)"),
+};
+
+const TYPHOON_EDGE_INT8_ARTIFACTS: &[ModelArtifact] = &[
+    ModelArtifact {
+        remote_path: "encoder.int8.onnx",
+        local_name: "encoder.int8.onnx",
+        size_bytes: 37_776_336,
+        sha256: "f662f442c25614e14d229a245ddb49da5cb3eeca56f2e1b688ef128b7ef22569",
+    },
+    ModelArtifact {
+        remote_path: "decoder_joint.int8.onnx",
+        local_name: "decoder_joint.int8.onnx",
+        size_bytes: 6_518_880,
+        sha256: "d9d1b9ec10c9e7084d3321709c5ea3507ef4d3ac6137b3b4e5144951f55c3d88",
+    },
+    ModelArtifact {
+        remote_path: "tokenizer.model",
+        local_name: "tokenizer.model",
+        size_bytes: 39_812,
+        sha256: "583a8eff9711bf6aef637d83ee617c5fcf8d56b25cb18f3a9b3f3ed45402f1f9",
+    },
+    ModelArtifact {
+        remote_path: "config.json",
+        local_name: "config.json",
+        size_bytes: 308,
+        sha256: "d5ad3ac0cd487c2657dcdc1bd104002398308b10ead9d642b45592486ddceba6",
+    },
+];
+
+const OPENTHAI21_EDGE_ARTIFACTS: &[ModelArtifact] = &[
+    ModelArtifact {
+        remote_path: "onnx/encoder.onnx",
+        local_name: "encoder.onnx",
+        size_bytes: 115_283_854,
+        sha256: "8a0ea0e3d1b840b69cbc2feeabbf00e11a7c15ca9acc5928b88788cdaa7917e1",
+    },
+    ModelArtifact {
+        remote_path: "onnx/decoder_joint.onnx",
+        local_name: "decoder_joint.onnx",
+        size_bytes: 25_941_828,
+        sha256: "e6639872668e2707c9af28f59abca759940e5b5d308972df3fa077d25456c9e2",
+    },
+    ModelArtifact {
+        remote_path: "onnx/tokenizer.model",
+        local_name: "tokenizer.model",
+        size_bytes: 41_929,
+        sha256: "c822212df292d1f21ed12733a45e5c6dc646e9cb566026f88f47ec7827b6f3a6",
+    },
+    ModelArtifact {
+        remote_path: "onnx/meta.json",
+        local_name: "meta.json",
+        size_bytes: 441,
+        sha256: "22a041ce7206149c640053c78f77f450bf4eea01fe0b26c244e3e8d884fa143c",
+    },
+];
 
 const PAXA_POOPEY_INT8_ARTIFACTS: &[ModelArtifact] = &[
     ModelArtifact {
@@ -249,6 +323,34 @@ pub const CATALOG: &[CatalogModel] = &[
         artifacts: PAXA_POOPEY_INT8_ARTIFACTS,
         license: PAXA_POOPEY_LICENSE,
     },
+    CatalogModel {
+        id: "typhoon-asr-edge-int8",
+        filename: "typhoon-asr-edge-int8",
+        repo_prefix: TYPHOON_EDGE_ONNX_PREFIX,
+        label: "Typhoon ASR Edge (INT8)",
+        description: "FastConformer TDT ขนาดเล็กที่สุด (44 MB) ถอดเสียงภาษาไทยไวมากบน CPU โดยไม่ต้องใช้การ์ดจอ",
+        size_bytes: 44_335_336,
+        ram_mb: 256,
+        recommended: false,
+        forced_language: Some("th"),
+        engine_kind: EngineKind::FastConformerOnnx,
+        artifacts: TYPHOON_EDGE_INT8_ARTIFACTS,
+        license: TYPHOON_EDGE_LICENSE,
+    },
+    CatalogModel {
+        id: "openthai2.1-asr-edge",
+        filename: "openthai2.1-asr-edge",
+        repo_prefix: OPENTHAI21_EDGE_ONNX_PREFIX,
+        label: "OpenThai2.1 ASR Edge",
+        description: "FastConformer TDT ความละเอียด FP32 (141 MB) แม่นยำสูงสำหรับภาษาไทย รันบน CPU · ฟรีเมื่อรายได้ < $10M/ปี",
+        size_bytes: 141_268_052,
+        ram_mb: 420,
+        recommended: false,
+        forced_language: Some("th"),
+        engine_kind: EngineKind::FastConformerOnnx,
+        artifacts: OPENTHAI21_EDGE_ARTIFACTS,
+        license: OPENTHAI21_EDGE_LICENSE,
+    },
 ];
 
 pub fn find_model(id: &str) -> Option<&'static CatalogModel> {
@@ -310,8 +412,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_six_approved_models_and_default() {
-        assert_eq!(CATALOG.len(), 6);
+    fn catalog_contains_eight_approved_models_and_default() {
+        assert_eq!(CATALOG.len(), 8);
         let default = find_model(DEFAULT_LOCAL_MODEL_ID).expect("default model present");
         assert!(default.recommended);
         let paxa = find_model("paxa-poopeyasr-50m-int8").expect("paxa model present");
@@ -319,6 +421,18 @@ mod tests {
         assert_eq!(paxa.artifacts.len(), 6);
         assert_eq!(paxa.license.id, "CC-BY-SA-4.0");
         assert!(paxa.uses_bundle_dir());
+
+        let typhoon_edge = find_model("typhoon-asr-edge-int8").expect("typhoon edge present");
+        assert_eq!(typhoon_edge.engine_kind, EngineKind::FastConformerOnnx);
+        assert_eq!(typhoon_edge.artifacts.len(), 4);
+        assert_eq!(typhoon_edge.license.id, "CC-BY-SA-4.0");
+        assert!(typhoon_edge.uses_bundle_dir());
+
+        let opentha = find_model("openthai2.1-asr-edge").expect("openthai2.1 edge present");
+        assert_eq!(opentha.engine_kind, EngineKind::FastConformerOnnx);
+        assert_eq!(opentha.artifacts.len(), 4);
+        assert!(opentha.license.id.contains("OpenThai Community 1.0"));
+        assert!(opentha.uses_bundle_dir());
         for m in CATALOG {
             assert!(!m.artifacts.is_empty(), "model {} must declare artifacts", m.id);
             let sum: u64 = m.artifacts.iter().map(|a| a.size_bytes).sum();

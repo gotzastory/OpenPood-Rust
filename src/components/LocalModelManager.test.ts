@@ -163,6 +163,51 @@ describe("modelDisplayMeta", () => {
       sourceUrl: "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
       notice: "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0",
     });
+
+    const typhoonEdgeModel: LocalModelInfo = {
+      ...BASE_MODEL,
+      id: "typhoon-asr-edge-int8",
+      filename: "typhoon-asr-edge-int8",
+      label: "Typhoon ASR Edge (INT8)",
+      sizeBytes: 44_335_336,
+      ramMb: 256,
+      recommended: false,
+      engineKind: "fastConformerOnnx",
+      licenseId: "CC-BY-SA-4.0",
+      licenseAttribution: "SCB 10X Typhoon / PyThaiNLP",
+      licenseSourceUrl: "https://huggingface.co/pythainlp/pythaiasr-typhoon-asr-edge-onnx",
+    };
+    const typhoonEdge = modelDisplayMeta(typhoonEdgeModel);
+    expect(typhoonEdge.sizeLabel).toBe("~44 MB");
+    expect(typhoonEdge.badges.some((b) => b.text === "เฉพาะภาษาไทย" && b.accent)).toBe(true);
+    expect(typhoonEdge.badges.some((b) => b.text === "ONNX Edge (CPU)")).toBe(true);
+    expect(modelLicenseView(typhoonEdgeModel)?.licenseId).toBe("CC-BY-SA-4.0");
+
+    const openThaiModel: LocalModelInfo = {
+      ...BASE_MODEL,
+      id: "openthai2.1-asr-edge",
+      filename: "openthai2.1-asr-edge",
+      label: "OpenThai2.1 ASR Edge",
+      sizeBytes: 141_268_052,
+      ramMb: 420,
+      recommended: false,
+      engineKind: "fastConformerOnnx",
+      licenseId: "OpenThai Community 1.0 (< $10M/yr)",
+      licenseAttribution: "iApp Technology / OpenThai",
+      licenseSourceUrl: "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205",
+      licenseNotice: "ใช้ฟรีรวมเชิงพาณิชย์สำหรับองค์กรที่มีรายได้/งบประมาณไม่เกิน $10M USD/ปี",
+    };
+    const openThai = modelDisplayMeta(openThaiModel);
+    expect(openThai.sizeLabel).toBe("~141 MB");
+    expect(openThai.badges.some((b) => b.text === "เฉพาะภาษาไทย" && b.accent)).toBe(true);
+    expect(openThai.badges.some((b) => b.text === "ONNX Edge (CPU)")).toBe(true);
+    expect(modelLicenseView(openThaiModel)).toEqual({
+      licenseId: "OpenThai Community 1.0 (< $10M/yr)",
+      attribution: "iApp Technology / OpenThai",
+      sourceUrl: "https://huggingface.co/iapp/OpenThai2.1-ASR-Edge-20261205",
+      notice: "ใช้ฟรีรวมเชิงพาณิชย์สำหรับองค์กรที่มีรายได้/งบประมาณไม่เกิน $10M USD/ปี",
+    });
+
     expect(modelLicenseView(BASE_MODEL)).toBeNull();
   });
 });
