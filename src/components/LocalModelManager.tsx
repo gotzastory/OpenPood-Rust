@@ -6,6 +6,7 @@ import type {
   LocalRuntimeInfo,
 } from "../types";
 import { Icon } from "./Icon";
+import { ConfirmModal } from "./ConfirmModal";
 import { icons } from "../lib/icons";
 import { BTN, BTN_PRIMARY, FIELD_LABEL, FIELD_SELECT } from "../lib/uiClasses";
 
@@ -154,6 +155,7 @@ export function LocalModelManager({
   const [runtimeInfo, setRuntimeInfo] = useState<LocalRuntimeInfo | null>(null);
   const [progressById, setProgressById] = useState<Record<string, LocalModelProgress>>({});
   const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<LocalModelInfo | null>(null);
   const [loadError, setLoadError] = useState("");
 
   const refresh = useCallback(async () => {
@@ -252,17 +254,11 @@ export function LocalModelManager({
     }
   };
 
-  const deleteModel = async (model: LocalModelInfo, isPartialOnly: boolean) => {
-    if (!isPartialOnly) {
-      const meta = modelDisplayMeta(model);
-      const ok = window.confirm(
-        `ลบไฟล์โมเดล ${model.label} (${meta.sizeLabel}) ออกจากเครื่อง?`,
-      );
-      if (!ok) return;
-    }
+  const executeDeleteModel = async (model: LocalModelInfo) => {
     setBusyActionId(model.id);
     try {
       await window.typeless.deleteLocalModel(model.id);
+      setPendingDelete((current) => (current?.id === model.id ? null : current));
       setProgressById((current) => {
         const next = { ...current };
         delete next[model.id];
@@ -271,6 +267,7 @@ export function LocalModelManager({
       await refresh();
     } catch (error: unknown) {
       const text = extractErrorText(error, "ลบไฟล์โมเดลไม่สำเร็จ");
+      setPendingDelete((current) => (current?.id === model.id ? null : current));
       setProgressById((current) => ({
         ...current,
         [model.id]: {
@@ -285,6 +282,14 @@ export function LocalModelManager({
     } finally {
       setBusyActionId((current) => (current === model.id ? null : current));
     }
+  };
+
+  const deleteModel = (model: LocalModelInfo, isPartialOnly: boolean) => {
+    if (!isPartialOnly) {
+      setPendingDelete(model);
+      return;
+    }
+    void executeDeleteModel(model);
   };
 
   const runtimeView = describeRuntimeStatus(runtimeInfo);
@@ -575,6 +580,23 @@ export function LocalModelManager({
           </ul>
         )}
       </div>
+      <ConfirmModal
+        open={pendingDelete !== null}
+        title="ลบไฟล์โมเดลออกจากเครื่อง?"
+        description={
+          pendingDelete
+            ? `ไฟล์โมเดล ${pendingDelete.label} (${modelDisplayMeta(pendingDelete).sizeLabel}) จะถูกลบออกจากเครื่อง และสามารถดาวน์โหลดใหม่ได้ภายหลัง`
+            : ""
+        }
+        confirmLabel="ลบไฟล์โมเดล"
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        busy={pendingDelete !== null && busyActionId === pendingDelete.id}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          if (pendingDelete) void executeDeleteModel(pendingDelete);
+        }}
+      />
     </fieldset>
   );
 }
