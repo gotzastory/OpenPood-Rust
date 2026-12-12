@@ -9,15 +9,17 @@ use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
 use parking_lot::Mutex;
-use reqwest::header::RANGE;
-use reqwest::{Client, StatusCode};
+use reqwest::header::{LOCATION, RANGE};
+use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use url::Url;
 
 use super::catalog::{download_url, find_model, validate_download_url, CatalogModel, CATALOG};
 use crate::storage;
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(150);
+const MAX_REDIRECTS: usize = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -366,23 +368,19 @@ impl ModelManager {
         let total_bytes = model.size_bytes;
 
         if existing_len < total_bytes {
-            let mut req = http.get(url);
-            if existing_len > 0 {
-                req = req.header(RANGE, format!("bytes={existing_len}-"));
-            }
-
-            let resp = req.send().await.map_err(|e| {
-                let err = format!("เชื่อมต่อดาวน์โหลดโมเดลไม่สำเร็จ: {e}");
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: downloaded,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
-                err
-            })?;
+            let resp = send_following_redirects(http, url, existing_len)
+                .await
+                .map_err(|err| {
+                    emit(LocalModelProgress {
+                        model_id: model.id.to_string(),
+                        state: LocalModelProgressState::Error,
+                        downloaded_bytes: downloaded,
+                        total_bytes,
+                        speed_bps: 0,
+                        error: Some(err.clone()),
+                    });
+                    err
+                })?;
 
             let status = resp.status();
             let mut file = if status == StatusCode::PARTIAL_CONTENT && existing_len > 0 {
@@ -542,6 +540,70 @@ impl ModelManager {
 
         Ok(self.info_for(model, false))
     }
+}
+
+fn is_redirect_status(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::MOVED_PERMANENTLY
+            | StatusCode::FOUND
+            | StatusCode::SEE_OTHER
+            | StatusCode::TEMPORARY_REDIRECT
+            | StatusCode::PERMANENT_REDIRECT
+    )
+}
+
+fn resolve_redirect_target(
+    current: &Url,
+    location: &str,
+    require_https: bool,
+) -> Result<Url, String> {
+    let next = current
+        .join(location.trim())
+        .map_err(|_| "ลิงก์ปลายทาง (redirect) สำหรับดาวน์โหลดโมเดลไม่ถูกต้อง".to_string())?;
+    if require_https && next.scheme() != "https" {
+        return Err("ปฏิเสธ redirect ที่ไม่ใช่ HTTPS เพื่อความปลอดภัย".to_string());
+    }
+    Ok(next)
+}
+
+async fn send_following_redirects(
+    http: &Client,
+    initial_url: &str,
+    range_offset: u64,
+) -> Result<Response, String> {
+    let mut current = Url::parse(initial_url)
+        .map_err(|_| "URL ดาวน์โหลดโมเดลไม่ถูกต้อง".to_string())?;
+    let require_https = current.scheme() == "https";
+
+    for _ in 0..=MAX_REDIRECTS {
+        let mut req = http.get(current.as_str());
+        if range_offset > 0 {
+            req = req.header(RANGE, format!("bytes={range_offset}-"));
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("เชื่อมต่อดาวน์โหลดโมเดลไม่สำเร็จ: {e}"))?;
+
+        if !is_redirect_status(resp.status()) {
+            return Ok(resp);
+        }
+
+        let location = resp
+            .headers()
+            .get(LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| {
+                format!(
+                    "เซิร์ฟเวอร์ตอบกลับ redirect (HTTP {}) โดยไม่มีปลายทาง Location",
+                    resp.status().as_u16()
+                )
+            })?;
+        current = resolve_redirect_target(&current, location, require_https)?;
+    }
+
+    Err("เซิร์ฟเวอร์ส่งต่อ (redirect) เกินจำนวนครั้งที่กำหนด".to_string())
 }
 
 pub fn compute_sha256(path: &Path) -> std::io::Result<String> {
@@ -819,5 +881,75 @@ mod tests {
         assert!(mgr.runtime_info().loaded_model_id.is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    async fn spawn_redirect_server(target_url: String) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 2048];
+                let _ = sock.read(&mut req_buf).await;
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {target_url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        format!("http://{addr}/resolve/main/model.bin")
+    }
+
+    #[tokio::test]
+    async fn download_follows_302_redirect_and_preserves_range_with_no_redirect_client() {
+        let dir = temp_models_dir("redirect302");
+        let mgr = ModelManager::with_dir(dir.clone());
+        let payload: Vec<u8> = (0..(24 * 1024)).map(|i| (i % 239) as u8).collect();
+        let model = CatalogModel {
+            id: "small-q5_1",
+            filename: "ggml-small-q5_1.bin",
+            label: "Small",
+            description: "test",
+            size_bytes: payload.len() as u64,
+            ram_mb: 500,
+            sha256: sha256_hex(&payload),
+            recommended: false,
+        };
+
+        // Pre-populate first 8 KB to prove Range header survives the 302 hop.
+        fs::write(mgr.part_path(model.id), &payload[..8_192]).unwrap();
+        let cdn_url = spawn_mock_server(payload.clone(), true, 0).await;
+        let hf_url = spawn_redirect_server(cdn_url).await;
+
+        // Match production AppState.http which uses Policy::none().
+        let no_redirect_client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+
+        let info = mgr
+            .download_from_url(&no_redirect_client, &model, &hf_url, |_| {})
+            .await
+            .expect("download should follow 302 redirect and resume");
+
+        assert!(info.installed);
+        assert_eq!(fs::read(mgr.model_path(model.id)).unwrap(), payload);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redirect_target_rejects_https_to_http_downgrade_and_resolves_relative() {
+        let base = Url::parse("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/a.bin")
+            .unwrap();
+        let rel = resolve_redirect_target(&base, "/api/resolve-cache/models/a.bin", true).unwrap();
+        assert_eq!(
+            rel.as_str(),
+            "https://huggingface.co/api/resolve-cache/models/a.bin"
+        );
+        let abs = resolve_redirect_target(&base, "https://cas-bridge.xethub.hf.co/blob/1", true)
+            .unwrap();
+        assert_eq!(abs.scheme(), "https");
+        assert!(resolve_redirect_target(&base, "http://evil.example.com/a.bin", true).is_err());
     }
 }
