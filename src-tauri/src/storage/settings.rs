@@ -7,6 +7,33 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::{decrypt_api_key, encrypt_api_key};
 use crate::runtime::{self, validate_api_base_url, MAX_RECORDING_SEC};
 
+use crate::models::{find_model, DEFAULT_LOCAL_MODEL_ID};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SttEngine {
+    #[default]
+    Cloud,
+    Local,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ComputeDevice {
+    #[default]
+    Auto,
+    Gpu,
+    Cpu,
+}
+
+fn default_local_model_id() -> String {
+    DEFAULT_LOCAL_MODEL_ID.to_string()
+}
+
+fn default_local_idle_unload_sec() -> u32 {
+    300
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -26,6 +53,14 @@ pub struct AppSettings {
     pub translate_hotkey: String,
     pub translate_target_lang: String,
     pub save_history: bool,
+    #[serde(default)]
+    pub stt_engine: SttEngine,
+    #[serde(default = "default_local_model_id")]
+    pub local_model_id: String,
+    #[serde(default)]
+    pub local_compute_device: ComputeDevice,
+    #[serde(default = "default_local_idle_unload_sec")]
+    pub local_idle_unload_sec: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +83,14 @@ pub struct RendererSettings {
     pub translate_hotkey: String,
     pub translate_target_lang: String,
     pub save_history: bool,
+    #[serde(default)]
+    pub stt_engine: SttEngine,
+    #[serde(default = "default_local_model_id")]
+    pub local_model_id: String,
+    #[serde(default)]
+    pub local_compute_device: ComputeDevice,
+    #[serde(default = "default_local_idle_unload_sec")]
+    pub local_idle_unload_sec: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +122,14 @@ struct AppSettingsSansKey {
     translate_hotkey: String,
     translate_target_lang: String,
     save_history: bool,
+    #[serde(default)]
+    stt_engine: SttEngine,
+    #[serde(default = "default_local_model_id")]
+    local_model_id: String,
+    #[serde(default)]
+    local_compute_device: ComputeDevice,
+    #[serde(default = "default_local_idle_unload_sec")]
+    local_idle_unload_sec: u32,
 }
 
 fn default_stored() -> StoredSettings {
@@ -101,6 +152,10 @@ fn default_stored() -> StoredSettings {
             translate_hotkey: "Control+Alt+T".into(),
             translate_target_lang: "en".into(),
             save_history: true,
+            stt_engine: SttEngine::Cloud,
+            local_model_id: default_local_model_id(),
+            local_compute_device: ComputeDevice::Auto,
+            local_idle_unload_sec: default_local_idle_unload_sec(),
         },
     }
 }
@@ -180,6 +235,10 @@ impl SettingsStore {
             translate_hotkey: stored.rest.translate_hotkey.clone(),
             translate_target_lang: stored.rest.translate_target_lang.clone(),
             save_history: stored.rest.save_history,
+            stt_engine: stored.rest.stt_engine,
+            local_model_id: if find_model(&stored.rest.local_model_id).is_some() { stored.rest.local_model_id.clone() } else { default_local_model_id() },
+            local_compute_device: stored.rest.local_compute_device,
+            local_idle_unload_sec: stored.rest.local_idle_unload_sec,
         }
     }
 
@@ -208,6 +267,10 @@ impl SettingsStore {
             translate_hotkey: s.translate_hotkey,
             translate_target_lang: s.translate_target_lang,
             save_history: s.save_history,
+            stt_engine: s.stt_engine,
+            local_model_id: s.local_model_id,
+            local_compute_device: s.local_compute_device,
+            local_idle_unload_sec: s.local_idle_unload_sec,
         }
     }
 
@@ -281,6 +344,29 @@ impl SettingsStore {
         str_field!("translateHotkey", translate_hotkey);
         str_field!("translateTargetLang", translate_target_lang);
         bool_field!("saveHistory", save_history);
+        if let Some(val) = obj.get("sttEngine") {
+            let parsed: SttEngine = serde_json::from_value(val.clone())
+                .map_err(|_| "sttEngine ต้องเป็น 'cloud' หรือ 'local'".to_string())?;
+            stored.rest.stt_engine = parsed;
+        }
+        if let Some(val) = obj.get("localModelId").and_then(|v| v.as_str()) {
+            let trimmed = val.trim();
+            if find_model(trimmed).is_none() {
+                return Err(format!("ไม่พบโมเดลออฟไลน์ '{trimmed}' ในรายการ"));
+            }
+            stored.rest.local_model_id = trimmed.to_string();
+        }
+        if let Some(val) = obj.get("localComputeDevice") {
+            let parsed: ComputeDevice = serde_json::from_value(val.clone())
+                .map_err(|_| "localComputeDevice ต้องเป็น 'auto', 'gpu' หรือ 'cpu'".to_string())?;
+            stored.rest.local_compute_device = parsed;
+        }
+        if let Some(val) = obj.get("localIdleUnloadSec").and_then(|v| v.as_u64()) {
+            if val > 86_400 {
+                return Err("localIdleUnloadSec ต้องไม่เกิน 86400 วินาที".to_string());
+            }
+            stored.rest.local_idle_unload_sec = val as u32;
+        }
 
         self.persist(&stored)?;
         Ok(Self::to_app_settings(&stored))
@@ -321,6 +407,10 @@ impl From<AppSettings> for RendererSettings {
             translate_hotkey: s.translate_hotkey,
             translate_target_lang: s.translate_target_lang,
             save_history: s.save_history,
+            stt_engine: s.stt_engine,
+            local_model_id: s.local_model_id,
+            local_compute_device: s.local_compute_device,
+            local_idle_unload_sec: s.local_idle_unload_sec,
         }
     }
 }
@@ -347,5 +437,32 @@ mod tests {
         ] {
             assert!(MODEL_CATALOG.contains(&format!("\"{id}\"")), "{id} missing");
         }
+    }
+
+    #[test]
+    fn v010_config_without_local_stt_fields_deserializes_with_defaults() {
+        let v010_json = r#"{
+            "apiKeyEncrypted": "",
+            "apiBaseUrl": "https://openrouter.ai/api/v1",
+            "model": "openai/whisper-large-v3-turbo",
+            "hotkey": "Control+Space",
+            "language": "",
+            "micDeviceId": "",
+            "launchAtStartup": false,
+            "playSound": true,
+            "maxDurationSec": 120,
+            "onboardingCompleted": true,
+            "stripFillersEnabled": true,
+            "aiPolishEnabled": false,
+            "chatModel": "google/gemini-3.5-flash-lite",
+            "translateHotkey": "Control+Alt+T",
+            "translateTargetLang": "en",
+            "saveHistory": true
+        }"#;
+        let stored: super::StoredSettings = serde_json::from_str(v010_json).expect("v0.1.0 json parses");
+        assert_eq!(stored.rest.stt_engine, super::SttEngine::Cloud);
+        assert_eq!(stored.rest.local_model_id, crate::models::DEFAULT_LOCAL_MODEL_ID);
+        assert_eq!(stored.rest.local_compute_device, super::ComputeDevice::Auto);
+        assert_eq!(stored.rest.local_idle_unload_sec, 300);
     }
 }

@@ -1,4 +1,4 @@
-import { isSilentRecording, MicRecorder, type RecorderState } from "./recorder";
+import { encodeWav16kMono, isSilentRecording, MicRecorder, type RecorderState } from "./recorder";
 import type { RecordingMode } from "../types";
 import { RUNTIME } from '../lib/runtimeConfig';
 
@@ -76,6 +76,7 @@ export function mountWidget(root: HTMLElement) {
   // Id of the run being processed; cancel names it so the backend aborts that run only.
   let processingRequestId = "";
   let playSound = false;
+  let sttEngine: 'cloud' | 'local' = 'cloud';
   const waveData = new Uint8Array(32);
 
   function setState(next: RecorderState) {
@@ -118,6 +119,7 @@ export function mountWidget(root: HTMLElement) {
       const settings = await window.typeless.getSettings();
       if (currentSession !== session) return;
       playSound = settings.playSound;
+      sttEngine = settings.sttEngine ?? 'cloud';
       let started;
       try {
         started = await recorder.start(settings.micDeviceId || undefined);
@@ -189,7 +191,13 @@ export function mountWidget(root: HTMLElement) {
         return;
       }
       if (playSound) beep(440);
-      await window.typeless.runTranscription(requestId, buffer, mimeType, durationMs, mode);
+      let payloadBuffer = buffer;
+      let payloadMime = mimeType;
+      if (sttEngine === 'local') {
+        payloadBuffer = await encodeWav16kMono(buffer);
+        payloadMime = 'audio/wav';
+      }
+      await window.typeless.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
     } catch {
       if (currentSession === session) {
         recorder.cancel();

@@ -29,6 +29,16 @@ pub fn ensure_store_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Large local STT model weights (190-875 MB) live under `%LOCALAPPDATA%`
+/// rather than `%APPDATA%` (Roaming) so they do not bloat roaming profiles.
+pub fn local_models_directory() -> PathBuf {
+    local_models_directory_in(&dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")))
+}
+
+pub fn local_models_directory_in(local_data_dir: &Path) -> PathBuf {
+    local_data_dir.join(APP_IDENTIFIER).join("models")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,6 +50,13 @@ mod tests {
         assert_eq!(dir, data.join("com.openpood.desktop"));
         assert_ne!(dir, data.join(ELECTRON_DATA_DIR_NAME));
         assert!(!dir.starts_with(data.join(ELECTRON_DATA_DIR_NAME)));
+    }
+
+    #[test]
+    fn local_models_dir_uses_local_appdata_models_subdir() {
+        let local = Path::new(r"C:\Users\someone\AppData\Local");
+        let dir = local_models_directory_in(local);
+        assert_eq!(dir, local.join("com.openpood.desktop").join("models"));
     }
 
     #[test]

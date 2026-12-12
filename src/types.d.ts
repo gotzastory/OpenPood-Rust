@@ -21,6 +21,10 @@ export interface AppSettings {
   translateTargetLang: string;
   /** When false, new transcripts are not written to history. Existing entries stay until cleared. */
   saveHistory: boolean;
+  sttEngine?: 'cloud' | 'local';
+  localModelId?: string;
+  localComputeDevice?: 'auto' | 'gpu' | 'cpu';
+  localIdleUnloadSec?: number;
 }
 
 export type RecordingMode = "dictate" | "translate";

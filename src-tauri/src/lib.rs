@@ -1,6 +1,7 @@
 mod app_state;
 mod commands;
 mod crypto;
+mod models;
 mod pipeline;
 mod runtime;
 mod storage;
@@ -50,7 +51,24 @@ pub fn run() {
         app.manage(runtime::updater::UpdaterManager::new(
             app.package_info().version.to_string(),
         ));
-        runtime::updater::UpdaterManager::start_background_checks(handle);
+        runtime::updater::UpdaterManager::start_background_checks(handle.clone());
+
+        // Periodically unload idle local Whisper models to reclaim RAM/VRAM.
+        tauri::async_runtime::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let state = handle.state::<AppState>();
+                let idle_sec = state.settings.get().local_idle_unload_sec;
+                if idle_sec > 0 {
+                    state.local_models.unload_if_idle(
+                        std::time::Duration::from_secs(u64::from(idle_sec)),
+                        state.runs.is_busy(),
+                    );
+                }
+            }
+        });
 
         let open_item = MenuItem::with_id(app, "open_dashboard", "เปิดแอป", true, None::<&str>)?;
         let settings_item = MenuItem::with_id(app, "open_settings", "ตั้งค่า", true, None::<&str>)?;
@@ -139,6 +157,12 @@ pub fn run() {
             commands::updater::check_for_updates,
             commands::updater::download_update,
             commands::updater::install_update,
+            commands::local_models::list_local_models,
+            commands::local_models::download_local_model,
+            commands::local_models::cancel_local_model_download,
+            commands::local_models::delete_local_model,
+            commands::local_models::unload_local_model,
+            commands::local_models::get_local_runtime_info,
             commands::window::open_main_window,
         ])
         .on_window_event(|window, event| {

@@ -6,6 +6,7 @@ use parking_lot::Mutex;
 use reqwest::Client;
 use tauri::{AppHandle, Emitter};
 
+use crate::models::{LocalModelProgress, ModelManager};
 use crate::pipeline::provider::http_client;
 use crate::storage::app_profiles::AppProfilesStore;
 use crate::storage::dictionary::DictionaryStore;
@@ -79,6 +80,7 @@ pub struct AppState {
     pub history: Arc<HistoryStore>,
     pub dictionary: Arc<DictionaryStore>,
     pub app_profiles: Arc<AppProfilesStore>,
+    pub local_models: Arc<ModelManager>,
     pub http: Client,
     pub runs: RunSlots,
     pub recording_state: Mutex<WidgetState>,
@@ -92,12 +94,14 @@ impl AppState {
         let history = Arc::new(HistoryStore::load());
         let dictionary = Arc::new(DictionaryStore::load());
         let app_profiles = Arc::new(AppProfilesStore::load());
+        let local_models = Arc::new(ModelManager::new());
         Self {
             app_handle,
             settings,
             history,
             dictionary,
             app_profiles,
+            local_models,
             http: http_client(),
             runs: RunSlots::default(),
             recording_state: Mutex::new(WidgetState::Idle),
@@ -116,6 +120,10 @@ impl AppState {
 
     pub fn emit_provider_changed(&self) {
         let _ = self.app_handle.emit("provider:changed", ());
+    }
+
+    pub fn emit_local_model_progress(&self, progress: &LocalModelProgress) {
+        let _ = self.app_handle.emit("local-model:progress", progress);
     }
 
     pub fn emit_cancel_recording(&self) {

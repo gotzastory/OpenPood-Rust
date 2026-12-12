@@ -35,6 +35,13 @@ pub fn set_settings(
         crate::runtime::autostart::apply_launch_at_startup(&state.app_handle, updated.launch_at_startup);
     }
 
+    if (previous.stt_engine == crate::storage::settings::SttEngine::Local
+        && updated.stt_engine == crate::storage::settings::SttEngine::Cloud)
+        || updated.local_model_id != previous.local_model_id
+    {
+        state.local_models.unload_model();
+    }
+
     if updated.api_base_url != previous.api_base_url || api_key_changed {
         state.emit_provider_changed();
     }

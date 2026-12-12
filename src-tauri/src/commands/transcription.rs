@@ -61,7 +61,7 @@ pub async fn run_transcription(
     let services = PipelineServices {
         state: &state,
         http: &state.http,
-        abort: &abort,
+        abort: abort.clone(),
     };
 
     let result = pipeline_run(services, audio, mime_type, duration_ms, mode).await;
