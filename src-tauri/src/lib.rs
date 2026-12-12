@@ -27,6 +27,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
@@ -46,10 +47,13 @@ pub fn run() {
         let state = AppState::new(handle.clone());
         app.manage(state);
         app.manage(runtime::hotkeys::HotkeyRegistry::new());
+        app.manage(runtime::updater::UpdaterManager::new(
+            app.package_info().version.to_string(),
+        ));
+        runtime::updater::UpdaterManager::start_background_checks(handle);
 
         let open_item = MenuItem::with_id(app, "open_dashboard", "เปิดแอป", true, None::<&str>)?;
         let settings_item = MenuItem::with_id(app, "open_settings", "ตั้งค่า", true, None::<&str>)?;
-        // No updater yet; Settings holds the update card, as in the Electron tray.
         let update_item = MenuItem::with_id(app, "open_update", "อัปเดตเวอร์ชัน", true, None::<&str>)?;
         let separator = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, "quit", "ออกจากโปรแกรม", true, None::<&str>)?;
@@ -128,6 +132,13 @@ pub fn run() {
             commands::dictionary::set_dictionary,
             commands::dictionary::list_corrections,
             commands::dictionary::set_corrections,
+            commands::app_profiles::list_app_profiles,
+            commands::app_profiles::upsert_app_profile,
+            commands::app_profiles::delete_app_profile,
+            commands::updater::get_update_status,
+            commands::updater::check_for_updates,
+            commands::updater::download_update,
+            commands::updater::install_update,
             commands::window::open_main_window,
         ])
         .on_window_event(|window, event| {

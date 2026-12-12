@@ -40,6 +40,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -55,6 +56,15 @@
     }
   },
   "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/gotzastory/OpenPood-Rust/releases/latest/download/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBCMjE3QTRDNUJBOEE5NkEKUldScXFhaGJUSG9oQzkvQXVJUElDZFk1NHUzRnJKMFFCdnE3bElTcTlXa01JeWlGSnpKcnF5WnoK",
+      "windows": {
+        "installMode": "passive"
+      }
+    },
     "http": {
       "scope": [
         "https://**",

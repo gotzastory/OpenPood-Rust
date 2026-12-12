@@ -7,6 +7,7 @@ use reqwest::Client;
 use tauri::{AppHandle, Emitter};
 
 use crate::pipeline::provider::http_client;
+use crate::storage::app_profiles::AppProfilesStore;
 use crate::storage::dictionary::DictionaryStore;
 use crate::storage::history::HistoryStore;
 use crate::storage::settings::{RendererSettings, SettingsStore};
@@ -77,6 +78,7 @@ pub struct AppState {
     pub settings: Arc<SettingsStore>,
     pub history: Arc<HistoryStore>,
     pub dictionary: Arc<DictionaryStore>,
+    pub app_profiles: Arc<AppProfilesStore>,
     pub http: Client,
     pub runs: RunSlots,
     pub recording_state: Mutex<WidgetState>,
@@ -89,11 +91,13 @@ impl AppState {
         let settings = Arc::new(SettingsStore::load());
         let history = Arc::new(HistoryStore::load());
         let dictionary = Arc::new(DictionaryStore::load());
+        let app_profiles = Arc::new(AppProfilesStore::load());
         Self {
             app_handle,
             settings,
             history,
             dictionary,
+            app_profiles,
             http: http_client(),
             runs: RunSlots::default(),
             recording_state: Mutex::new(WidgetState::Idle),

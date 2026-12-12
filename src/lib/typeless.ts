@@ -1,7 +1,7 @@
-import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AppProfile,
   AppSettings,
   CorrectionRule,
   HistoryEntry,
@@ -12,16 +12,6 @@ import type {
   WidgetState,
 } from "../types";
 import type { UpdateStatus } from "./updateTypes";
-
-// Auto-updater is Phase 2 of the Tauri port: report "disabled" with the real
-// app version so the Settings update panel renders like the Electron one.
-let idleUpdate: Promise<UpdateStatus> | undefined;
-function idleUpdateStatus(): Promise<UpdateStatus> {
-  idleUpdate ??= getVersion()
-    .catch(() => "0.0.0")
-    .then((currentVersion): UpdateStatus => ({ phase: "disabled", currentVersion, busy: false }));
-  return idleUpdate;
-}
 
 function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
   let unlisten: UnlistenFn | undefined;
@@ -39,11 +29,12 @@ export const typeless = {
   reportRecordingError: (): void => {
     void invoke("report_recording_error");
   },
-  getUpdateStatus: idleUpdateStatus,
-  checkForUpdates: idleUpdateStatus,
-  downloadUpdate: idleUpdateStatus,
-  installUpdate: idleUpdateStatus,
-  onUpdateStatus: (_callback: (status: UpdateStatus) => void) => () => {},
+  getUpdateStatus: (): Promise<UpdateStatus> => invoke("get_update_status"),
+  checkForUpdates: (): Promise<UpdateStatus> => invoke("check_for_updates"),
+  downloadUpdate: (): Promise<UpdateStatus> => invoke("download_update"),
+  installUpdate: (): Promise<UpdateStatus> => invoke("install_update"),
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) =>
+    onEvent<UpdateStatus>("updater:status", callback),
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
   setSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
     invoke("set_settings", { partial }),
@@ -88,6 +79,11 @@ export const typeless = {
   listCorrections: (): Promise<CorrectionRule[]> => invoke("list_corrections"),
   setCorrections: (rules: CorrectionRule[]): Promise<CorrectionRule[]> =>
     invoke("set_corrections", { rules }),
+  listAppProfiles: (): Promise<AppProfile[]> => invoke("list_app_profiles"),
+  upsertAppProfile: (profile: AppProfile): Promise<AppProfile[]> =>
+    invoke("upsert_app_profile", { profile }),
+  deleteAppProfile: (processName: string): Promise<AppProfile[]> =>
+    invoke("delete_app_profile", { processName }),
 };
 
 export type TypelessApi = typeof typeless;

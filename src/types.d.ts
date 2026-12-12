@@ -71,6 +71,18 @@ export interface CorrectionRule {
   to: string;
 }
 
+export type AppCategory = "email" | "chat" | "code" | "docs" | "general";
+
+export type PolishTone = "default" | "formal" | "casual" | "concise";
+
+export interface AppProfile {
+  processName: string;
+  displayName: string;
+  category: AppCategory;
+  polishEnabled: boolean;
+  tone: PolishTone;
+}
+
 
 interface TypelessApi {
   /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
@@ -107,6 +119,9 @@ interface TypelessApi {
   setDictionary(words: string[]): Promise<string[]>;
   listCorrections(): Promise<CorrectionRule[]>;
   setCorrections(rules: CorrectionRule[]): Promise<CorrectionRule[]>;
+  listAppProfiles(): Promise<AppProfile[]>;
+  upsertAppProfile(profile: AppProfile): Promise<AppProfile[]>;
+  deleteAppProfile(processName: string): Promise<AppProfile[]>;
 }
 
 declare global {

@@ -17,6 +17,7 @@ export type AppMenuAction =
   | "go:/"
   | "go:/history"
   | "go:/dictionary"
+  | "go:/apps"
   | "go:/settings"
   | "about";
 
@@ -47,10 +48,11 @@ export interface AppMenuContext {
   hasSelection: boolean;
 }
 
-const PAGES: { route: "/" | "/history" | "/dictionary" | "/settings"; label: string }[] = [
+const PAGES: { route: "/" | "/history" | "/dictionary" | "/apps" | "/settings"; label: string }[] = [
   { route: "/", label: "หน้าหลัก" },
   { route: "/history", label: "ประวัติการถอดเสียง" },
   { route: "/dictionary", label: "คำศัพท์" },
+  { route: "/apps", label: "แอป" },
   { route: "/settings", label: "การตั้งค่า" },
 ];
 

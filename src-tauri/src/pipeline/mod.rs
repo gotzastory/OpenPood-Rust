@@ -77,14 +77,27 @@ pub async fn run_transcription(
     }
     text = normalize_thai_spacing(&text);
 
+    let app_ctx = services
+        .state
+        .app_profiles
+        .resolve_for_process(target.as_ref().and_then(|t| t.process_name.as_deref()));
+
     if mode == RecordingMode::Translate {
         text = dictionary.apply_corrections(&text);
         text = match translate_text(services.http, &text, &settings, &abort).await {
             Ok(t) => t,
             Err(err) => return fail(err.to_string()),
         };
-    } else if settings.ai_polish_enabled && !is_eleven_labs(&settings) {
-        text = polish_text(services.http, &text, &settings, &abort).await;
+    } else if settings.ai_polish_enabled && !is_eleven_labs(&settings) && app_ctx.polish_enabled {
+        text = polish_text(
+            services.http,
+            &text,
+            &settings,
+            app_ctx.category,
+            app_ctx.tone,
+            &abort,
+        )
+        .await;
         text = dictionary.apply_corrections(&text);
     } else {
         text = dictionary.apply_corrections(&text);

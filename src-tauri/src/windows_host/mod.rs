@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct ForegroundWindow {
     /// Raw HWND value; `HWND` itself is not `Send`, so it is rebuilt at the call site.
     pub hwnd: isize,
+    /// Normalized lowercase executable stem (e.g. `"code"`, `"line"`), if readable.
+    pub process_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -23,9 +25,9 @@ pub fn known_foreground(window: &ForegroundWindow) -> bool {
 
 pub fn capture_foreground() -> Option<ForegroundWindow> {
     // GetForegroundWindow returns null while focus is switching; one retry covers it.
-    (0..2)
-        .map(|_| ForegroundWindow { hwnd: native::foreground() })
-        .find(known_foreground)
+    let hwnd = (0..2).map(|_| native::foreground()).find(|&h| h > 0)?;
+    let process_name = native::process_name_for_hwnd(hwnd);
+    Some(ForegroundWindow { hwnd, process_name })
 }
 
 pub fn clipboard_state() -> Result<ClipboardState, String> {
@@ -102,13 +104,17 @@ fn classify_format(format: u32, name: &str, hint_allows: impl FnOnce() -> bool) 
 mod native {
     use std::ffi::c_void;
 
-    use windows::Win32::Foundation::{GetLastError, SetLastError, HGLOBAL, HWND, WIN32_ERROR};
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, HGLOBAL, HWND, WIN32_ERROR};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
         GetClipboardSequenceNumber, OpenClipboard,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::System::Threading::{
+        AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
         VIRTUAL_KEY, VK_CONTROL, VK_V,
@@ -120,6 +126,26 @@ mod native {
 
     pub fn foreground() -> isize {
         unsafe { GetForegroundWindow() }.0 as isize
+    }
+
+    pub fn process_name_for_hwnd(target: isize) -> Option<String> {
+        let hwnd = HWND(target as *mut c_void);
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid == 0 {
+            return None;
+        }
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = unsafe {
+            QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+        };
+        let _ = unsafe { CloseHandle(handle) };
+        ok.ok()?;
+        let raw = String::from_utf16_lossy(&buf[..len as usize]);
+        let normalized = crate::storage::app_profiles::normalize_process_name(&raw);
+        (!normalized.is_empty()).then_some(normalized)
     }
 
     pub fn clipboard_sequence() -> u32 {
@@ -230,6 +256,9 @@ mod native {
 mod native {
     pub fn foreground() -> isize {
         0
+    }
+    pub fn process_name_for_hwnd(_: isize) -> Option<String> {
+        None
     }
     pub fn clipboard_sequence() -> u32 {
         0

@@ -1,0 +1,363 @@
+use std::fs;
+use std::path::PathBuf;
+
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AppCategory {
+    Email,
+    Chat,
+    Code,
+    Docs,
+    #[default]
+    General,
+}
+
+impl AppCategory {
+    pub fn prompt_context(self) -> &'static str {
+        match self {
+            Self::Email => "อีเมล (ใช้ภาษาสุภาพ ชัดเจน แบ่งย่อหน้าให้เหมาะกับการส่งอีเมล)",
+            Self::Chat => "แชต/ข้อความสนทนา (ใช้ภาษาที่เป็นธรรมชาติ กระชับ อ่านง่าย)",
+            Self::Code => "โค้ดหรือเทอร์มินัล (คงชื่อตัวแปร คำสั่ง และศัพท์เทคนิคภาษาอังกฤษตามเดิมอย่างแม่นยำ)",
+            Self::Docs => "เอกสารหรืองานเขียน (จัดรูปประโยคและวรรคตอนให้สละสลวยและอ่านต่อเนื่อง)",
+            Self::General => "ข้อความทั่วไป",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PolishTone {
+    #[default]
+    Default,
+    Formal,
+    Casual,
+    Concise,
+}
+
+impl PolishTone {
+    pub fn prompt_guidance(self) -> &'static str {
+        match self {
+            Self::Default => "โทนภาษา: ปกติ ตามบริบทของข้อความ",
+            Self::Formal => "โทนภาษา: สุภาพและเป็นทางการ",
+            Self::Casual => "โทนภาษา: เป็นกันเอง เป็นธรรมชาติเหมือนภาษาพูดที่เรียบร้อย",
+            Self::Concise => "โทนภาษา: กระชับ สั้น ตรงประเด็น ตัดคำฟุ่มเฟือยแต่คงใจความครบ",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppProfile {
+    pub process_name: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub category: AppCategory,
+    #[serde(default = "default_true")]
+    pub polish_enabled: bool,
+    #[serde(default)]
+    pub tone: PolishTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedAppContext {
+    pub category: AppCategory,
+    pub polish_enabled: bool,
+    pub tone: PolishTone,
+}
+
+impl Default for ResolvedAppContext {
+    fn default() -> Self {
+        Self {
+            category: AppCategory::General,
+            polish_enabled: true,
+            tone: PolishTone::Default,
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AppProfilesFile {
+    #[serde(default)]
+    profiles: Vec<AppProfile>,
+}
+
+pub fn normalize_process_name(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let base = trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(trimmed.as_str());
+    base.strip_suffix(".exe").unwrap_or(base).trim().to_string()
+}
+
+pub fn default_profiles() -> Vec<AppProfile> {
+    vec![
+        AppProfile {
+            process_name: "outlook".into(),
+            display_name: "Outlook".into(),
+            category: AppCategory::Email,
+            polish_enabled: true,
+            tone: PolishTone::Formal,
+        },
+        AppProfile {
+            process_name: "olk".into(),
+            display_name: "Outlook (New)".into(),
+            category: AppCategory::Email,
+            polish_enabled: true,
+            tone: PolishTone::Formal,
+        },
+        AppProfile {
+            process_name: "line".into(),
+            display_name: "LINE".into(),
+            category: AppCategory::Chat,
+            polish_enabled: true,
+            tone: PolishTone::Casual,
+        },
+        AppProfile {
+            process_name: "discord".into(),
+            display_name: "Discord".into(),
+            category: AppCategory::Chat,
+            polish_enabled: true,
+            tone: PolishTone::Casual,
+        },
+        AppProfile {
+            process_name: "slack".into(),
+            display_name: "Slack".into(),
+            category: AppCategory::Chat,
+            polish_enabled: true,
+            tone: PolishTone::Default,
+        },
+        AppProfile {
+            process_name: "code".into(),
+            display_name: "VS Code".into(),
+            category: AppCategory::Code,
+            polish_enabled: true,
+            tone: PolishTone::Concise,
+        },
+        AppProfile {
+            process_name: "windowsterminal".into(),
+            display_name: "Windows Terminal".into(),
+            category: AppCategory::Code,
+            polish_enabled: false,
+            tone: PolishTone::Concise,
+        },
+        AppProfile {
+            process_name: "winword".into(),
+            display_name: "Microsoft Word".into(),
+            category: AppCategory::Docs,
+            polish_enabled: true,
+            tone: PolishTone::Formal,
+        },
+        AppProfile {
+            process_name: "notion".into(),
+            display_name: "Notion".into(),
+            category: AppCategory::Docs,
+            polish_enabled: true,
+            tone: PolishTone::Default,
+        },
+    ]
+}
+
+fn infer_category(process_name: &str) -> AppCategory {
+    match process_name {
+        "outlook" | "olk" | "thunderbird" | "hxmail" => AppCategory::Email,
+        "line" | "discord" | "slack" | "ms-teams" | "teams" | "telegram" | "whatsapp"
+        | "messenger" => AppCategory::Chat,
+        "code" | "cursor" | "windsurf" | "idea64" | "devenv" | "windowsterminal" | "wt"
+        | "powershell" | "pwsh" | "cmd" => AppCategory::Code,
+        "winword" | "notion" | "obsidian" | "notepad" | "notepad++" => AppCategory::Docs,
+        _ => AppCategory::General,
+    }
+}
+
+fn app_profiles_path() -> PathBuf {
+    super::store_directory().join("app-profiles.json")
+}
+
+pub struct AppProfilesStore {
+    path: PathBuf,
+    data: RwLock<AppProfilesFile>,
+}
+
+impl AppProfilesStore {
+    pub fn load() -> Self {
+        let _ = super::ensure_store_dir();
+        Self::load_from(app_profiles_path())
+    }
+
+    fn load_from(path: PathBuf) -> Self {
+        let data = if path.exists() {
+            fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<AppProfilesFile>(&raw).ok())
+                .unwrap_or_else(|| AppProfilesFile {
+                    profiles: default_profiles(),
+                })
+        } else {
+            AppProfilesFile {
+                profiles: default_profiles(),
+            }
+        };
+        Self {
+            path,
+            data: RwLock::new(data),
+        }
+    }
+
+    fn persist(&self, data: &AppProfilesFile) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(data)
+            .map_err(|_| "บันทึกโปรไฟล์แอปไม่สำเร็จ".to_string())?;
+        fs::write(&self.path, json).map_err(|_| "บันทึกโปรไฟล์แอปไม่สำเร็จ".to_string())
+    }
+
+    pub fn list(&self) -> Vec<AppProfile> {
+        self.data.read().profiles.clone()
+    }
+
+    pub fn upsert(&self, profile: AppProfile) -> Result<Vec<AppProfile>, String> {
+        let process_name = normalize_process_name(&profile.process_name);
+        if process_name.is_empty() {
+            return Err("กรุณาระบุชื่อโปรเซสของแอป เช่น code หรือ line".into());
+        }
+        let display_name = {
+            let trimmed = profile.display_name.trim();
+            if trimmed.is_empty() {
+                process_name.clone()
+            } else {
+                trimmed.to_string()
+            }
+        };
+        let cleaned = AppProfile {
+            process_name: process_name.clone(),
+            display_name,
+            category: profile.category,
+            polish_enabled: profile.polish_enabled,
+            tone: profile.tone,
+        };
+        let mut data = self.data.write();
+        if let Some(existing) = data
+            .profiles
+            .iter_mut()
+            .find(|item| item.process_name == process_name)
+        {
+            *existing = cleaned;
+        } else {
+            data.profiles.push(cleaned);
+        }
+        self.persist(&data)?;
+        Ok(data.profiles.clone())
+    }
+
+    pub fn remove(&self, process_name: &str) -> Result<Vec<AppProfile>, String> {
+        let key = normalize_process_name(process_name);
+        let mut data = self.data.write();
+        data.profiles.retain(|item| item.process_name != key);
+        self.persist(&data)?;
+        Ok(data.profiles.clone())
+    }
+
+    pub fn resolve_for_process(&self, process_name: Option<&str>) -> ResolvedAppContext {
+        let Some(raw) = process_name else {
+            return ResolvedAppContext::default();
+        };
+        let key = normalize_process_name(raw);
+        if key.is_empty() {
+            return ResolvedAppContext::default();
+        }
+        if let Some(profile) = self
+            .data
+            .read()
+            .profiles
+            .iter()
+            .find(|item| item.process_name == key)
+        {
+            return ResolvedAppContext {
+                category: profile.category,
+                polish_enabled: profile.polish_enabled,
+                tone: profile.tone,
+            };
+        }
+        ResolvedAppContext {
+            category: infer_category(&key),
+            polish_enabled: true,
+            tone: PolishTone::Default,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "openpood-app-profiles-{name}-{}.json",
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn normalizes_exe_paths_and_case() {
+        assert_eq!(normalize_process_name(r"C:\Program Files\VS Code\Code.EXE"), "code");
+        assert_eq!(normalize_process_name("  LINE.exe "), "line");
+        assert_eq!(normalize_process_name("slack"), "slack");
+        assert_eq!(normalize_process_name("   "), "");
+    }
+
+    #[test]
+    fn persists_upsert_and_remove_and_resolves_profiles() {
+        let path = temp_store_path("roundtrip");
+        let store = AppProfilesStore::load_from(path.clone());
+        assert!(!store.list().is_empty());
+
+        let updated = store
+            .upsert(AppProfile {
+                process_name: "Cursor.exe".into(),
+                display_name: "Cursor".into(),
+                category: AppCategory::Code,
+                polish_enabled: false,
+                tone: PolishTone::Concise,
+            })
+            .expect("upsert succeeds");
+        assert!(updated.iter().any(|p| p.process_name == "cursor"));
+
+        let reloaded = AppProfilesStore::load_from(path.clone());
+        let resolved = reloaded.resolve_for_process(Some("Cursor.exe"));
+        assert_eq!(
+            resolved,
+            ResolvedAppContext {
+                category: AppCategory::Code,
+                polish_enabled: false,
+                tone: PolishTone::Concise,
+            }
+        );
+
+        let after_remove = reloaded.remove("cursor").expect("remove succeeds");
+        assert!(!after_remove.iter().any(|p| p.process_name == "cursor"));
+        // Falls back to inferred category when removed
+        assert_eq!(
+            reloaded.resolve_for_process(Some("cursor")).category,
+            AppCategory::Code
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn unknown_process_falls_back_to_general_default() {
+        let path = temp_store_path("unknown");
+        let store = AppProfilesStore::load_from(path);
+        assert_eq!(
+            store.resolve_for_process(Some("some-random-app.exe")),
+            ResolvedAppContext::default()
+        );
+        assert_eq!(store.resolve_for_process(None), ResolvedAppContext::default());
+    }
+}

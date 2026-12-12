@@ -15,18 +15,19 @@ import {
   type SidebarState,
 } from "../lib/sidebar";
 import { resolveInitialTheme, THEME_STORAGE_KEY, type Theme } from "../lib/theme";
+import { AppsPage } from "./apps";
 import { DictionaryPage } from "./dictionary";
 import { HistoryPage } from "./history";
 import { HomePage } from "./home";
 import { SettingsPage } from "./settings";
 
-// "/apps" (per-app profiles) comes in Phase 2 of the Tauri port.
-type Route = "/" | "/history" | "/dictionary" | "/settings";
+type Route = "/" | "/history" | "/dictionary" | "/apps" | "/settings";
 
 const NAV_ITEMS: { route: Route; label: string; icon: string }[] = [
   { route: "/", label: "หน้าหลัก", icon: icons.home },
   { route: "/history", label: "ประวัติการถอดเสียง", icon: icons.history },
   { route: "/dictionary", label: "คำศัพท์", icon: icons.book },
+  { route: "/apps", label: "แอป", icon: icons.apps },
 ];
 
 export { resolveInitialTheme };
@@ -38,6 +39,7 @@ export function routeFromHash(hash: string): Route {
   if (
     route === "/history" ||
     route === "/dictionary" ||
+    route === "/apps" ||
     route === "/settings"
   ) {
     return route;
@@ -196,6 +198,8 @@ export function DashboardPage() {
           <HistoryPage key={navigation.refreshKey} />
         ) : navigation.route === "/dictionary" ? (
           <DictionaryPage key={navigation.refreshKey} />
+        ) : navigation.route === "/apps" ? (
+          <AppsPage key={navigation.refreshKey} />
         ) : (
           <SettingsPage key={navigation.refreshKey} />
         )}
