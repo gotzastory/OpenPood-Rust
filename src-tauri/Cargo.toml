@@ -42,6 +42,7 @@ sha2 = "0.10"
 futures-util = "0.3"
 whisper-rs = { version = "0.16", default-features = false }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-native", "api-31"] }
+realfft = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [

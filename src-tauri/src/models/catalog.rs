@@ -8,11 +8,14 @@ pub const TYPHOON_WHISPER_PREFIX: &str =
     "https://huggingface.co/JoaoZaokk/typhoon-whisper-turbo-ggml/resolve/main/";
 pub const DISTILL_TH_WHISPER_PREFIX: &str =
     "https://huggingface.co/ohmeet-com/distill-whisper-th-large-v3-ggml/resolve/main/";
+pub const PAXA_POOPEY_ONNX_PREFIX: &str =
+    "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx/resolve/main/";
 
 pub const ALLOWED_DOWNLOAD_PREFIXES: &[&str] = &[
     WHISPER_CPP_PREFIX,
     TYPHOON_WHISPER_PREFIX,
     DISTILL_TH_WHISPER_PREFIX,
+    PAXA_POOPEY_ONNX_PREFIX,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,6 +90,52 @@ const DISTILL_TH_WHISPER_LICENSE: ModelLicense = ModelLicense {
     source_url: "https://huggingface.co/ohmeet-com/distill-whisper-th-large-v3-ggml",
     notice: None,
 };
+
+const PAXA_POOPEY_LICENSE: ModelLicense = ModelLicense {
+    id: "CC-BY-SA-4.0",
+    attribution: "Paxa Labs / PyThaiNLP",
+    source_url: "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
+    notice: Some("น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา Paxa Labs / PyThaiNLP)"),
+};
+
+const PAXA_POOPEY_INT8_ARTIFACTS: &[ModelArtifact] = &[
+    ModelArtifact {
+        remote_path: "front.fp32.onnx",
+        local_name: "front.fp32.onnx",
+        size_bytes: 1_615_657,
+        sha256: "555d29d5c69e048fbc3c33ed23375638d245dfec1493da6d5c0edb9926233b28",
+    },
+    ModelArtifact {
+        remote_path: "pos.fp32.onnx",
+        local_name: "pos.fp32.onnx",
+        size_bytes: 1_146_067,
+        sha256: "94ae5f8ba1491bf4c3bea9b5229bf993636f1ed3484e5998e4cdebb6677c1367",
+    },
+    ModelArtifact {
+        remote_path: "cut.fp32.onnx",
+        local_name: "cut.fp32.onnx",
+        size_bytes: 5_254_751,
+        sha256: "5de13f6d64a6483872cb107cba45ba9d15ef95c1852b2797618cc69d587b3552",
+    },
+    ModelArtifact {
+        remote_path: "frame_encoder.int8.onnx",
+        local_name: "frame_encoder.int8.onnx",
+        size_bytes: 14_459_287,
+        sha256: "1bf00da2300473c3f8091a259a18afd3a764c59003057a7be7c2371fb0983192",
+    },
+    ModelArtifact {
+        remote_path: "syllable_reader.int8.onnx",
+        local_name: "syllable_reader.int8.onnx",
+        size_bytes: 34_775_520,
+        sha256: "56414283640ddf05bcf035c879ee6d9b4537d8dce3c0e244784dcadc86a37ad7",
+    },
+    ModelArtifact {
+        remote_path: "config.json",
+        local_name: "config.json",
+        size_bytes: 1_109,
+        sha256: "78358f5c3641330c906baa889367943c5d7d145d3c88a234f4112a7b24c4ca4b",
+    },
+];
 
 /// Official GGML models from ggerganov/whisper.cpp and verified Thai GGML repos.
 /// Sizes and SHA-256 digests are pinned from the Hugging Face LFS tree.
@@ -186,6 +235,20 @@ pub const CATALOG: &[CatalogModel] = &[
         }],
         license: DISTILL_TH_WHISPER_LICENSE,
     },
+    CatalogModel {
+        id: "paxa-poopeyasr-50m-int8",
+        filename: "paxa-poopeyasr-50m-int8",
+        repo_prefix: PAXA_POOPEY_ONNX_PREFIX,
+        label: "Paxa PoopeyASR 50M (INT8)",
+        description: "โมเดล ONNX Edge ขนาดจิ๋ว (57 MB) เด่นภาษาไทย + อังกฤษสลับภาษา รันไวมากบน CPU โดยไม่ต้องใช้การ์ดจอ",
+        size_bytes: 57_252_391,
+        ram_mb: 320,
+        recommended: false,
+        forced_language: None,
+        engine_kind: EngineKind::PaxaOnnx,
+        artifacts: PAXA_POOPEY_INT8_ARTIFACTS,
+        license: PAXA_POOPEY_LICENSE,
+    },
 ];
 
 pub fn find_model(id: &str) -> Option<&'static CatalogModel> {
@@ -247,10 +310,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_contains_five_approved_models_and_default() {
-        assert_eq!(CATALOG.len(), 5);
+    fn catalog_contains_six_approved_models_and_default() {
+        assert_eq!(CATALOG.len(), 6);
         let default = find_model(DEFAULT_LOCAL_MODEL_ID).expect("default model present");
         assert!(default.recommended);
+        let paxa = find_model("paxa-poopeyasr-50m-int8").expect("paxa model present");
+        assert_eq!(paxa.engine_kind, EngineKind::PaxaOnnx);
+        assert_eq!(paxa.artifacts.len(), 6);
+        assert_eq!(paxa.license.id, "CC-BY-SA-4.0");
+        assert!(paxa.uses_bundle_dir());
         for m in CATALOG {
             assert!(!m.artifacts.is_empty(), "model {} must declare artifacts", m.id);
             let sum: u64 = m.artifacts.iter().map(|a| a.size_bytes).sum();

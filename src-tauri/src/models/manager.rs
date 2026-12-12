@@ -137,29 +137,60 @@ impl ModelManager {
         self.models_dir.join(model_id)
     }
 
-    pub fn artifact_final_path(&self, model: &CatalogModel, artifact: &ModelArtifact) -> PathBuf {
+    /// Defense-in-depth runtime guard ensuring `model.id` and `artifact.local_name`
+    /// cannot escape `models_dir` via path separators or traversal segments.
+    pub fn validate_safe_path_segment(segment: &str) -> Result<(), String> {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.contains('/')
+            || segment.contains('\\')
+            || segment.contains("..")
+            || segment.contains(':')
+            || segment.contains('\0')
+        {
+            return Err(format!("ชื่อเส้นทางไฟล์โมเดลไม่ปลอดภัย: '{segment}'"));
+        }
+        Ok(())
+    }
+
+    pub fn artifact_final_path(
+        &self,
+        model: &CatalogModel,
+        artifact: &ModelArtifact,
+    ) -> Result<PathBuf, String> {
+        Self::validate_safe_path_segment(model.id)?;
+        Self::validate_safe_path_segment(artifact.local_name)?;
         if model.uses_bundle_dir() {
-            self.bundle_dir(model.id).join(artifact.local_name)
+            Ok(self.bundle_dir(model.id).join(artifact.local_name))
         } else {
-            self.model_path(model.id)
+            Ok(self.model_path(model.id))
         }
     }
 
-    pub fn artifact_part_path(&self, model: &CatalogModel, artifact: &ModelArtifact) -> PathBuf {
+    pub fn artifact_part_path(
+        &self,
+        model: &CatalogModel,
+        artifact: &ModelArtifact,
+    ) -> Result<PathBuf, String> {
+        Self::validate_safe_path_segment(model.id)?;
+        Self::validate_safe_path_segment(artifact.local_name)?;
         if model.uses_bundle_dir() {
-            self.bundle_dir(model.id)
-                .join(format!("{}.part", artifact.local_name))
+            Ok(self
+                .bundle_dir(model.id)
+                .join(format!("{}.part", artifact.local_name)))
         } else {
-            self.part_path(model.id)
+            Ok(self.part_path(model.id))
         }
     }
 
     pub fn is_model_installed(&self, model: &CatalogModel) -> bool {
         !model.artifacts.is_empty()
-            && model
-                .artifacts
-                .iter()
-                .all(|a| self.artifact_final_path(model, a).is_file())
+            && model.artifacts.iter().all(|a| {
+                self.artifact_final_path(model, a)
+                    .map(|p| p.is_file())
+                    .unwrap_or(false)
+            })
     }
 
     pub fn list_models(&self) -> Vec<LocalModelInfo> {
@@ -178,13 +209,16 @@ impl ModelManager {
             m.artifacts
                 .iter()
                 .map(|a| {
-                    let final_p = self.artifact_final_path(m, a);
-                    if final_p.is_file() {
-                        fs::metadata(&final_p).map(|meta| meta.len()).unwrap_or(0)
-                    } else {
-                        let part_p = self.artifact_part_path(m, a);
-                        fs::metadata(&part_p).map(|meta| meta.len()).unwrap_or(0)
+                    if let Ok(final_p) = self.artifact_final_path(m, a) {
+                        if final_p.is_file() {
+                            return fs::metadata(&final_p).map(|meta| meta.len()).unwrap_or(0);
+                        }
                     }
+                    self.artifact_part_path(m, a)
+                        .ok()
+                        .and_then(|part_p| fs::metadata(&part_p).ok())
+                        .map(|meta| meta.len())
+                        .unwrap_or(0)
                 })
                 .sum()
         };
@@ -334,6 +368,7 @@ impl ModelManager {
             self.unload_model();
         }
 
+        Self::validate_safe_path_segment(model.id)?;
         if model.uses_bundle_dir() {
             let dir = self.bundle_dir(model.id);
             if dir.exists() {
@@ -435,16 +470,13 @@ impl ModelManager {
         }
 
         let total_bytes: u64 = model.artifacts.iter().map(|a| a.size_bytes).sum();
-        let existing_total: u64 = model
-            .artifacts
-            .iter()
-            .map(|art| {
-                let part_path = self.artifact_part_path(model, art);
-                fs::metadata(&part_path)
-                    .map(|m| m.len().min(art.size_bytes))
-                    .unwrap_or(0)
-            })
-            .sum();
+        let mut existing_total: u64 = 0;
+        for art in model.artifacts {
+            let part_path = self.artifact_part_path(model, art)?;
+            existing_total += fs::metadata(&part_path)
+                .map(|m| m.len().min(art.size_bytes))
+                .unwrap_or(0);
+        }
 
         // Pre-flight free disk space check: require >= remaining * 1.15.
         let remaining_estimate = total_bytes.saturating_sub(existing_total);
@@ -483,7 +515,7 @@ impl ModelManager {
         });
 
         for (artifact, url) in model.artifacts.iter().zip(urls.iter()) {
-            let part_path = self.artifact_part_path(model, artifact);
+            let part_path = self.artifact_part_path(model, artifact)?;
             let mut existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
             if existing_len > artifact.size_bytes {
                 // Corrupt oversized partial file — restart this artifact from byte 0.
@@ -623,7 +655,7 @@ impl ModelManager {
 
         // Verify exact byte size and SHA-256 for every artifact before committing any file.
         for artifact in model.artifacts {
-            let part_path = self.artifact_part_path(model, artifact);
+            let part_path = self.artifact_part_path(model, artifact)?;
             let actual_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
             if actual_len != artifact.size_bytes {
                 self.cleanup_failed_download(model);
@@ -669,8 +701,8 @@ impl ModelManager {
         // All artifacts verified — promote every `.part` to its final path atomically.
         let mut promoted: Vec<PathBuf> = Vec::with_capacity(model.artifacts.len());
         for artifact in model.artifacts {
-            let part_path = self.artifact_part_path(model, artifact);
-            let final_path = self.artifact_final_path(model, artifact);
+            let part_path = self.artifact_part_path(model, artifact)?;
+            let final_path = self.artifact_final_path(model, artifact)?;
             if final_path.exists() {
                 let _ = fs::remove_file(&final_path);
             }
@@ -1263,6 +1295,35 @@ mod tests {
         assert!(err.contains("encoder.onnx"), "unexpected error: {err}");
         assert!(!mgr.bundle_dir(model.id).exists());
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn artifact_paths_reject_traversal_and_separator_segments() {
+        let dir = temp_models_dir("pathguard");
+        let mgr = ModelManager::with_dir(dir.clone());
+        let good_art = ModelArtifact {
+            remote_path: "encoder.onnx",
+            local_name: "encoder.onnx",
+            size_bytes: 10,
+            sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        };
+        for bad_name in ["../escape.onnx", "sub/file.onnx", r"sub\file.onnx", "", ".", "..", "C:evil"] {
+            let bad_art = ModelArtifact {
+                local_name: bad_name,
+                ..good_art
+            };
+            let arts: &'static [ModelArtifact] = Box::leak(Box::new([bad_art]));
+            let model = multi_file_test_model("valid-id", arts);
+            assert!(mgr.artifact_final_path(&model, &bad_art).is_err(), "should reject {bad_name}");
+            assert!(mgr.artifact_part_path(&model, &bad_art).is_err(), "should reject {bad_name}");
+        }
+        let good_arts: &'static [ModelArtifact] = Box::leak(Box::new([good_art]));
+        for bad_id in ["../outside", "a/b", r"a\b", "..", ""] {
+            let model = multi_file_test_model(bad_id, good_arts);
+            assert!(mgr.artifact_final_path(&model, &good_art).is_err(), "should reject id {bad_id}");
+            assert!(mgr.artifact_part_path(&model, &good_art).is_err(), "should reject id {bad_id}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

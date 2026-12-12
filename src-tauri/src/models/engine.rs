@@ -10,6 +10,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use super::catalog::{find_model, EngineKind};
 use super::manager::ModelManager;
+use super::onnx_paxa::PaxaSessions;
 use crate::storage::settings::ComputeDevice;
 
 pub(crate) fn resolve_inference_language(
@@ -372,11 +373,61 @@ impl LocalSttBackend for OnnxEngine {
                 req.model_id
             ));
         }
-        let _builder = Self::create_cpu_session_builder()?;
-        Err(format!(
-            "เอนจิน ONNX ({:?}) เตรียมพร้อมในเฟสถัดไป",
-            self.engine_kind
-        ))
+
+        match self.engine_kind {
+            EngineKind::PaxaOnnx => {
+                let manager = self.manager.clone();
+                let bundle_dir = manager.bundle_dir(model.id);
+                let model_id = req.model_id.clone();
+                tokio::task::spawn_blocking(move || -> Result<String, String> {
+                    let sessions_arc: Arc<parking_lot::Mutex<PaxaSessions>> =
+                        if let Some((handle, _backend)) =
+                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
+                        {
+                            if let Ok(s) = handle.downcast::<parking_lot::Mutex<PaxaSessions>>() {
+                                s
+                            } else {
+                                manager.unload_model();
+                                let loaded = Arc::new(parking_lot::Mutex::new(
+                                    PaxaSessions::load(&bundle_dir)?,
+                                ));
+                                manager.set_loaded_slot(
+                                    model_id.clone(),
+                                    "onnx-cpu".to_string(),
+                                    None,
+                                    loaded.clone(),
+                                );
+                                loaded
+                            }
+                        } else {
+                            // Single-slot memory guard: drop any previous model before loading.
+                            manager.unload_model();
+                            let loaded = Arc::new(parking_lot::Mutex::new(
+                                PaxaSessions::load(&bundle_dir)?,
+                            ));
+                            manager.set_loaded_slot(
+                                model_id.clone(),
+                                "onnx-cpu".to_string(),
+                                None,
+                                loaded.clone(),
+                            );
+                            loaded
+                        };
+
+                    let mut guard = sessions_arc.lock();
+                    guard.transcribe(&req.samples, &req.abort)
+                })
+                .await
+                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
+            }
+            EngineKind::FastConformerOnnx => {
+                let _builder = Self::create_cpu_session_builder()?;
+                Err("เอนจิน FastConformer ONNX เตรียมพร้อมในเฟสถัดไป (Phase 3)".to_string())
+            }
+            EngineKind::WhisperGgml => {
+                Err("โมเดล Whisper ต้องรันผ่าน WhisperEngine".to_string())
+            }
+        }
     }
 }
 
@@ -597,6 +648,10 @@ mod tests {
         assert_eq!(
             LocalSttDispatcher::resolve_engine_kind("typhoon-whisper-turbo-q5_0"),
             Ok(EngineKind::WhisperGgml)
+        );
+        assert_eq!(
+            LocalSttDispatcher::resolve_engine_kind("paxa-poopeyasr-50m-int8"),
+            Ok(EngineKind::PaxaOnnx)
         );
         assert!(LocalSttDispatcher::resolve_engine_kind("non-existent-model").is_err());
 

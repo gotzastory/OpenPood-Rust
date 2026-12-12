@@ -66,6 +66,14 @@ const KNOWN_MODEL_META: Record<string, ModelDisplayMeta> = {
       { text: "Distilled · แม่นสูง" },
     ],
   },
+  "paxa-poopeyasr-50m-int8": {
+    sizeLabel: "~57 MB",
+    memoryLabel: "RAM ~0.2–0.3 GB (CPU)",
+    badges: [
+      { text: "ไทย + อังกฤษ", accent: true },
+      { text: "ONNX Edge (CPU)" },
+    ],
+  },
 };
 
 export function formatMb(bytes: number): string {
@@ -109,6 +117,12 @@ export function describeRuntimeStatus(info: LocalRuntimeInfo | null): RuntimeSta
       text: "กำลังทำงานบน Vulkan GPU",
     };
   }
+  if (info.activeBackend === "onnx-cpu") {
+    return {
+      dotClass: "status-info",
+      text: "กำลังทำงานบน ONNX Edge (CPU)",
+    };
+  }
   if (info.fallbackReason) {
     return {
       dotClass: "status-warning",
@@ -129,6 +143,27 @@ export function modelDisplayMeta(model: LocalModelInfo): ModelDisplayMeta {
     sizeLabel: `~${formatMb(model.sizeBytes)}`,
     memoryLabel: `VRAM/RAM ~${(model.ramMb / 1024).toFixed(1)} GB`,
     badges: model.recommended ? [{ text: "แนะนำ", accent: true }] : [],
+  };
+}
+
+export interface ModelLicenseView {
+  licenseId: string;
+  attribution: string;
+  sourceUrl?: string;
+  notice?: string;
+}
+
+export function modelLicenseView(model: LocalModelInfo): ModelLicenseView | null {
+  if (!model.licenseId) return null;
+  const safeUrl =
+    model.licenseSourceUrl && model.licenseSourceUrl.startsWith("https://")
+      ? model.licenseSourceUrl
+      : undefined;
+  return {
+    licenseId: model.licenseId,
+    attribution: model.licenseAttribution || model.licenseId,
+    sourceUrl: safeUrl,
+    notice: model.licenseNotice,
   };
 }
 
@@ -367,6 +402,7 @@ export function LocalModelManager({
               const progress = progressById[model.id];
               const state = deriveModelCardState(model, selectedModelId, progress);
               const meta = modelDisplayMeta(model);
+              const license = modelLicenseView(model);
               const isBusy = busyActionId === model.id;
               const downloadedBytes = progress?.downloadedBytes ?? model.partialBytes;
               const totalBytes = progress?.totalBytes || model.sizeBytes;
@@ -424,6 +460,28 @@ export function LocalModelManager({
                         >
                           {model.description}
                         </p>
+                      )}
+                      {license && (
+                        <div
+                          className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-secondary/80"
+                          title={license.notice}
+                        >
+                          <span className="badge badge-outline badge-xs font-mono">
+                            {license.licenseId}
+                          </span>
+                          {license.sourceUrl ? (
+                            <a
+                              href={license.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="underline decoration-dotted underline-offset-2 hover:text-base-content"
+                            >
+                              {license.attribution}
+                            </a>
+                          ) : (
+                            <span>{license.attribution}</span>
+                          )}
+                        </div>
                       )}
                     </div>
 

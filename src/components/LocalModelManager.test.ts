@@ -6,6 +6,7 @@ import {
   formatMb,
   formatSpeed,
   modelDisplayMeta,
+  modelLicenseView,
 } from "./LocalModelManager";
 
 const BASE_MODEL: LocalModelInfo = {
@@ -91,6 +92,14 @@ describe("describeRuntimeStatus", () => {
     });
     expect(cpu.dotClass).toBe("status-info");
     expect(cpu.detail).toBeUndefined();
+
+    const onnx = describeRuntimeStatus({
+      compiledWithVulkan: true,
+      activeBackend: "onnx-cpu",
+      loadedModelId: "paxa-poopeyasr-50m-int8",
+    });
+    expect(onnx.dotClass).toBe("status-info");
+    expect(onnx.text).toContain("ONNX Edge");
   });
 });
 
@@ -127,5 +136,33 @@ describe("modelDisplayMeta", () => {
     });
     expect(distill.sizeLabel).toBe("~874 MB");
     expect(distill.badges.some((b) => b.text === "เฉพาะภาษาไทย" && b.accent)).toBe(true);
+
+    const paxaModel: LocalModelInfo = {
+      ...BASE_MODEL,
+      id: "paxa-poopeyasr-50m-int8",
+      filename: "paxa-poopeyasr-50m-int8",
+      label: "Paxa PoopeyASR 50M (INT8)",
+      sizeBytes: 57_252_391,
+      ramMb: 320,
+      recommended: false,
+      engineKind: "paxaOnnx",
+      licenseId: "CC-BY-SA-4.0",
+      licenseAttribution: "Paxa Labs / PyThaiNLP",
+      licenseSourceUrl: "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
+      licenseNotice: "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0",
+    };
+    const paxa = modelDisplayMeta(paxaModel);
+    expect(paxa.sizeLabel).toBe("~57 MB");
+    expect(paxa.badges.some((b) => b.text === "ไทย + อังกฤษ" && b.accent)).toBe(true);
+    expect(paxa.badges.some((b) => b.text === "ONNX Edge (CPU)")).toBe(true);
+
+    const license = modelLicenseView(paxaModel);
+    expect(license).toEqual({
+      licenseId: "CC-BY-SA-4.0",
+      attribution: "Paxa Labs / PyThaiNLP",
+      sourceUrl: "https://huggingface.co/pythainlp/pythaiasr-paxa-poopeyasr-50m-onnx",
+      notice: "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0",
+    });
+    expect(modelLicenseView(BASE_MODEL)).toBeNull();
   });
 });
