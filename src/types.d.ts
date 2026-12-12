@@ -66,6 +66,7 @@ export interface AppSettings {
   localModelId?: string;
   localComputeDevice?: ComputeDevice;
   localIdleUnloadSec?: number;
+  cloudApiEnabled?: boolean;
 }
 
 export type RecordingMode = "dictate" | "translate";

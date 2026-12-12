@@ -45,6 +45,7 @@ export type SettingsForm = Pick<
   sttEngine: SttEngine;
   localModelId: string;
   localComputeDevice: ComputeDevice;
+  cloudApiEnabled: boolean;
 };
 
 const PROVIDER_PRESETS: Record<
@@ -103,6 +104,7 @@ function initialForm(settings: AppSettings): SettingsForm {
     sttEngine: settings.sttEngine ?? "cloud",
     localModelId: settings.localModelId ?? "large-v3-turbo-q5_0",
     localComputeDevice: settings.localComputeDevice ?? "auto",
+    cloudApiEnabled: settings.cloudApiEnabled ?? true,
   };
 }
 
@@ -201,6 +203,7 @@ export function SettingsPage() {
         sttEngine: form.sttEngine,
         localModelId: form.localModelId,
         localComputeDevice: form.localComputeDevice,
+        cloudApiEnabled: form.cloudApiEnabled,
       });
       setForm(initialForm(next));
       setSavedForm(initialForm(next));
@@ -239,7 +242,9 @@ export function SettingsPage() {
   const isLocal = form.sttEngine === "local";
   const sttOnly = !isLocal && isElevenLabsProvider(form);
   const hasAnyApiKey = form.hasApiKey || Boolean(form.apiKey.trim());
-  const localWithoutApiKey = isLocal && !hasAnyApiKey;
+  const cloudDisabledInLocal = isLocal && !form.cloudApiEnabled;
+  const localWithoutApiKey = isLocal && form.cloudApiEnabled && !hasAnyApiKey;
+  const outputCloudDisabled = sttOnly || cloudDisabledInLocal;
   const dirty = isSettingsDirty(form, savedForm);
 
   const cloudProviderFields = (
@@ -432,37 +437,64 @@ export function SettingsPage() {
               onChangeComputeDevice={(device) => update("localComputeDevice", device)}
               onSelectModel={(modelId) => update("localModelId", modelId)}
             />
-            <details className="settings-cloud-details rounded-2xl border border-base-300 bg-base-100 p-5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-base font-semibold">
-                <span className="flex items-center gap-2">
-                  <span className="settings-details-chevron inline-flex transition-transform">
-                    <Icon svg={icons.chevronRight} />
-                  </span>
-                  <span>Cloud API (เสริมสำหรับ AI Polish / Translate)</span>
-                </span>
-                <span
-                  className={
-                    hasAnyApiKey
-                      ? "badge badge-success badge-soft badge-sm shrink-0"
-                      : "badge badge-ghost badge-sm shrink-0"
-                  }
-                >
-                  {hasAnyApiKey ? "ตั้งค่าคีย์แล้ว" : "ยังไม่ใส่คีย์ (Dictate ยังใช้ได้)"}
-                </span>
-              </summary>
-              <p className="mt-1 text-xs text-secondary">
-                ไม่บังคับสำหรับ Dictate ออฟไลน์ · ใส่เฉพาะเมื่อต้องการใช้ AI เกลาคำหรือแปลภาษา
-              </p>
-              <div className="mt-3 flex flex-col gap-2">
-                {cloudProviderFields}
+            <section className="settings-cloud-card rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="cloud-api-optional-title">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 id="cloud-api-optional-title" className="text-base font-semibold">
+                      Cloud API (เสริมสำหรับ AI Polish / Translate)
+                    </h2>
+                    <span
+                      className={
+                        !form.cloudApiEnabled
+                          ? "badge badge-neutral badge-soft badge-sm shrink-0"
+                          : hasAnyApiKey
+                            ? "badge badge-success badge-soft badge-sm shrink-0"
+                            : "badge badge-ghost badge-sm shrink-0"
+                      }
+                    >
+                      {!form.cloudApiEnabled
+                        ? "ปิดอยู่"
+                        : hasAnyApiKey
+                          ? "เปิดใช้งาน · ตั้งค่าคีย์แล้ว"
+                          : "เปิดใช้งาน · ยังไม่ใส่คีย์"}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-secondary">
+                    {form.cloudApiEnabled
+                      ? "ไม่บังคับสำหรับ Dictate ออฟไลน์ · ใส่เฉพาะเมื่อต้องการใช้ AI เกลาคำหรือแปลภาษา"
+                      : "ปิดอยู่: ใช้ออฟไลน์ 100% (ไม่ส่งข้อมูลไป Cloud · API Key เดิมยังไม่ถูกลบ)"}
+                  </p>
+                </div>
+                <input
+                  id="settings-cloud-api-enabled"
+                  type="checkbox"
+                  className="toggle toggle-primary shrink-0"
+                  aria-label="เปิดใช้งาน Cloud API"
+                  checked={form.cloudApiEnabled}
+                  onChange={(event) => update("cloudApiEnabled", event.target.checked)}
+                />
               </div>
-            </details>
+              {form.cloudApiEnabled && (
+                <details className="settings-cloud-details mt-3 border-t border-base-200 pt-3">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-secondary hover:text-base-content">
+                    <span className="settings-details-chevron inline-flex transition-transform">
+                      <Icon svg={icons.chevronRight} />
+                    </span>
+                    <span>ตั้งค่าผู้ให้บริการและ API Key</span>
+                  </summary>
+                  <div className="mt-3 flex flex-col gap-2">
+                    {cloudProviderFields}
+                  </div>
+                </details>
+              )}
+            </section>
           </>
         ) : (
           <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="provider-title" aria-describedby="provider-subtitle">
             <legend id="provider-title" className="fieldset-legend text-base font-semibold">ผู้ให้บริการและโมเดล</legend>
             <p id="provider-subtitle" className="settings-card-subtitle">
-              เลือก provider แล้วแอปจะเติม Base URL และ model ให้อัตโนมัติ
+              เลือก provider แล้วแอปจะเติม Base URL และ model ให้อัตโนมัติ{!form.cloudApiEnabled ? " · โหมด Cloud STT ใช้งาน Cloud API โดยอัตโนมัติ" : ""}
             </p>
             {cloudProviderFields}
           </fieldset>
@@ -502,6 +534,11 @@ export function SettingsPage() {
           <p id="output-subtitle" className="settings-card-subtitle">
             AI polish และ Translate ใช้ chat model (ElevenLabs ใช้ได้เฉพาะ Dictate)
           </p>
+          {cloudDisabledInLocal && (
+            <div role="status" className="alert alert-info alert-soft mb-2 px-3 py-2 text-xs">
+              ปิดใช้งาน Cloud API อยู่ · ทำงานออฟไลน์ 100% (ข้าม AI เกลาคำและปิดโหมด Translate ชั่วคราว)
+            </div>
+          )}
           {localWithoutApiKey && (
             <div role="status" className="alert alert-info alert-soft mb-2 px-3 py-2 text-xs">
               โหมด Local ใช้งาน Dictate ออฟไลน์ได้ทันทีโดยไม่ต้องใช้ API Key · หากต้องการให้ AI เกลาคำหรือแปลภาษา กรุณาใส่คีย์ในหัวข้อ Cloud API
@@ -512,7 +549,7 @@ export function SettingsPage() {
             id="settings-translate"
             className={FIELD_SELECT}
             value={form.translateTargetLang}
-            disabled={sttOnly}
+            disabled={outputCloudDisabled}
             onChange={(event) => update("translateTargetLang", event.target.value)}
           >
             {Object.entries(TRANSLATE_LANGUAGES).map(([code, name]) => (
@@ -528,8 +565,8 @@ export function SettingsPage() {
           <Toggle
             label="ปรับข้อความด้วย AI"
             hint="เกลาประโยค Dictate ให้เรียบร้อยหลังถอดเสียง"
-            checked={!sttOnly && form.aiPolishEnabled}
-            disabled={sttOnly}
+            checked={!outputCloudDisabled && form.aiPolishEnabled}
+            disabled={outputCloudDisabled}
             onChange={(value) => update("aiPolishEnabled", value)}
           />
           {localWithoutApiKey && form.aiPolishEnabled && (
@@ -543,7 +580,7 @@ export function SettingsPage() {
             className={FIELD_INPUT}
             type="text"
             value={form.chatModel}
-            disabled={sttOnly}
+            disabled={outputCloudDisabled}
             onChange={(event) => update("chatModel", event.target.value)}
             placeholder="anthropic/claude-haiku-5.5"
           />

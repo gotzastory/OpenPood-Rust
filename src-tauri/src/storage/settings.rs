@@ -34,6 +34,10 @@ fn default_local_idle_unload_sec() -> u32 {
     300
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -61,6 +65,8 @@ pub struct AppSettings {
     pub local_compute_device: ComputeDevice,
     #[serde(default = "default_local_idle_unload_sec")]
     pub local_idle_unload_sec: u32,
+    #[serde(default = "default_true")]
+    pub cloud_api_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +97,8 @@ pub struct RendererSettings {
     pub local_compute_device: ComputeDevice,
     #[serde(default = "default_local_idle_unload_sec")]
     pub local_idle_unload_sec: u32,
+    #[serde(default = "default_true")]
+    pub cloud_api_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,6 +138,8 @@ struct AppSettingsSansKey {
     local_compute_device: ComputeDevice,
     #[serde(default = "default_local_idle_unload_sec")]
     local_idle_unload_sec: u32,
+    #[serde(default = "default_true")]
+    cloud_api_enabled: bool,
 }
 
 fn default_stored() -> StoredSettings {
@@ -156,6 +166,7 @@ fn default_stored() -> StoredSettings {
             local_model_id: default_local_model_id(),
             local_compute_device: ComputeDevice::Auto,
             local_idle_unload_sec: default_local_idle_unload_sec(),
+            cloud_api_enabled: true,
         },
     }
 }
@@ -239,6 +250,7 @@ impl SettingsStore {
             local_model_id: if find_model(&stored.rest.local_model_id).is_some() { stored.rest.local_model_id.clone() } else { default_local_model_id() },
             local_compute_device: stored.rest.local_compute_device,
             local_idle_unload_sec: stored.rest.local_idle_unload_sec,
+            cloud_api_enabled: stored.rest.cloud_api_enabled,
         }
     }
 
@@ -271,6 +283,7 @@ impl SettingsStore {
             local_model_id: s.local_model_id,
             local_compute_device: s.local_compute_device,
             local_idle_unload_sec: s.local_idle_unload_sec,
+            cloud_api_enabled: s.cloud_api_enabled,
         }
     }
 
@@ -367,6 +380,7 @@ impl SettingsStore {
             }
             stored.rest.local_idle_unload_sec = val as u32;
         }
+        bool_field!("cloudApiEnabled", cloud_api_enabled);
 
         self.persist(&stored)?;
         Ok(Self::to_app_settings(&stored))
@@ -411,6 +425,7 @@ impl From<AppSettings> for RendererSettings {
             local_model_id: s.local_model_id,
             local_compute_device: s.local_compute_device,
             local_idle_unload_sec: s.local_idle_unload_sec,
+            cloud_api_enabled: s.cloud_api_enabled,
         }
     }
 }
@@ -464,5 +479,32 @@ mod tests {
         assert_eq!(stored.rest.local_model_id, crate::models::DEFAULT_LOCAL_MODEL_ID);
         assert_eq!(stored.rest.local_compute_device, super::ComputeDevice::Auto);
         assert_eq!(stored.rest.local_idle_unload_sec, 300);
+        assert!(stored.rest.cloud_api_enabled);
+    }
+
+    #[test]
+    fn cloud_api_enabled_false_persists_without_clearing_api_key() {
+        let dir = std::env::temp_dir().join(format!("openpood_settings_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        let mut initial = default_stored();
+        initial.api_key_encrypted = "sealed-key-sentinel".to_string();
+        let store = super::SettingsStore {
+            path,
+            stored: parking_lot::RwLock::new(initial),
+        };
+
+        let updated = store
+            .set(serde_json::json!({ "cloudApiEnabled": false }))
+            .expect("set cloudApiEnabled false");
+        assert!(!updated.cloud_api_enabled);
+        assert_eq!(store.stored.read().api_key_encrypted, "sealed-key-sentinel");
+
+        let raw = std::fs::read_to_string(&store.path).expect("read config.json");
+        let reloaded: super::StoredSettings = serde_json::from_str(&raw).expect("parse config.json");
+        assert!(!reloaded.rest.cloud_api_enabled);
+        assert_eq!(reloaded.api_key_encrypted, "sealed-key-sentinel");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

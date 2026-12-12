@@ -103,35 +103,39 @@ pub async fn run_transcription(
         .app_profiles
         .resolve_for_process(target.as_ref().and_then(|t| t.process_name.as_deref()));
 
-    let has_cloud_key = !settings.api_key.trim().is_empty();
-    if mode == RecordingMode::Translate {
-        if settings.stt_engine == SttEngine::Local && !has_cloud_key {
+    match decide_post_process(mode, &settings, app_ctx.polish_enabled) {
+        CloudPostProcessAction::TranslateBlockedCloudDisabled => {
+            return fail(
+                "ปิดใช้งาน Cloud API อยู่ — โหมดแปลภาษา (Translate) ต้องเปิดใช้งาน Cloud API ในหน้าตั้งค่า หรือใช้โหมด Dictate แบบออฟไลน์".into(),
+            );
+        }
+        CloudPostProcessAction::TranslateBlockedNoKey => {
             return fail(
                 "โหมดแปลภาษา (Translate) ต้องใช้ Cloud API Key — กรุณาเพิ่ม API Key ในหน้าตั้งค่า หรือใช้โหมด Dictate แบบออฟไลน์".into(),
             );
         }
-        text = dictionary.apply_corrections(&text);
-        text = match translate_text(services.http, &text, &settings, abort).await {
-            Ok(t) => t,
-            Err(err) => return fail(err.to_string()),
-        };
-    } else if settings.ai_polish_enabled
-        && !is_eleven_labs(&settings)
-        && app_ctx.polish_enabled
-        && (settings.stt_engine == SttEngine::Cloud || has_cloud_key)
-    {
-        text = polish_text(
-            services.http,
-            &text,
-            &settings,
-            app_ctx.category,
-            app_ctx.tone,
-            abort,
-        )
-        .await;
-        text = dictionary.apply_corrections(&text);
-    } else {
-        text = dictionary.apply_corrections(&text);
+        CloudPostProcessAction::Translate => {
+            text = dictionary.apply_corrections(&text);
+            text = match translate_text(services.http, &text, &settings, abort).await {
+                Ok(t) => t,
+                Err(err) => return fail(err.to_string()),
+            };
+        }
+        CloudPostProcessAction::Polish => {
+            text = polish_text(
+                services.http,
+                &text,
+                &settings,
+                app_ctx.category,
+                app_ctx.tone,
+                abort,
+            )
+            .await;
+            text = dictionary.apply_corrections(&text);
+        }
+        CloudPostProcessAction::Skip => {
+            text = dictionary.apply_corrections(&text);
+        }
     }
 
     if text.trim().is_empty() || text.len() > crate::runtime::MAX_TEXT_CHARS {
@@ -174,6 +178,46 @@ fn fail(err: String) -> TranscribeResult {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloudPostProcessAction {
+    Translate,
+    TranslateBlockedNoKey,
+    TranslateBlockedCloudDisabled,
+    Polish,
+    Skip,
+}
+
+fn decide_post_process(
+    mode: RecordingMode,
+    settings: &crate::storage::settings::AppSettings,
+    app_polish_enabled: bool,
+) -> CloudPostProcessAction {
+    let has_cloud_key = !settings.api_key.trim().is_empty();
+    if mode == RecordingMode::Translate {
+        if settings.stt_engine == SttEngine::Local {
+            if !settings.cloud_api_enabled {
+                return CloudPostProcessAction::TranslateBlockedCloudDisabled;
+            }
+            if !has_cloud_key {
+                return CloudPostProcessAction::TranslateBlockedNoKey;
+            }
+        }
+        return CloudPostProcessAction::Translate;
+    }
+
+    let cloud_allowed = settings.stt_engine == SttEngine::Cloud || settings.cloud_api_enabled;
+    if settings.ai_polish_enabled
+        && !is_eleven_labs(settings)
+        && app_polish_enabled
+        && cloud_allowed
+        && (settings.stt_engine == SttEngine::Cloud || has_cloud_key)
+    {
+        CloudPostProcessAction::Polish
+    } else {
+        CloudPostProcessAction::Skip
+    }
+}
+
 fn maybe_notify_paste(state: &AppState, paste: &crate::windows_host::paste::PasteResult) {
     use tauri_plugin_notification::NotificationExt;
     const MANUAL: &str = "ข้อความอยู่ใน clipboard แล้ว กด Ctrl+V เพื่อวางเอง";
@@ -193,4 +237,85 @@ fn maybe_notify_paste(state: &AppState, paste: &crate::windows_host::paste::Past
         .title(title)
         .body(body)
         .show();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::settings::{AppSettings, ComputeDevice};
+
+    fn sample_settings(stt_engine: SttEngine, cloud_api_enabled: bool, api_key: &str) -> AppSettings {
+        AppSettings {
+            api_key: api_key.to_string(),
+            api_base_url: "https://openrouter.ai/api/v1".to_string(),
+            model: "openai/whisper-large-v3-turbo".to_string(),
+            hotkey: "Control+Space".to_string(),
+            language: String::new(),
+            mic_device_id: String::new(),
+            launch_at_startup: false,
+            play_sound: true,
+            max_duration_sec: 120,
+            onboarding_completed: true,
+            strip_fillers_enabled: true,
+            ai_polish_enabled: true,
+            chat_model: "google/gemini-3.5-flash-lite".to_string(),
+            translate_hotkey: "Control+Alt+T".to_string(),
+            translate_target_lang: "en".to_string(),
+            save_history: true,
+            stt_engine,
+            local_model_id: "large-v3-turbo-q5_0".to_string(),
+            local_compute_device: ComputeDevice::Auto,
+            local_idle_unload_sec: 300,
+            cloud_api_enabled,
+        }
+    }
+
+    #[test]
+    fn local_with_cloud_api_disabled_skips_polish_and_blocks_translate_even_with_key() {
+        let s = sample_settings(SttEngine::Local, false, "sk-test-key");
+        assert_eq!(
+            decide_post_process(RecordingMode::Dictate, &s, true),
+            CloudPostProcessAction::Skip
+        );
+        assert_eq!(
+            decide_post_process(RecordingMode::Translate, &s, true),
+            CloudPostProcessAction::TranslateBlockedCloudDisabled
+        );
+    }
+
+    #[test]
+    fn local_with_cloud_api_enabled_allows_polish_and_translate_when_key_present() {
+        let with_key = sample_settings(SttEngine::Local, true, "sk-test-key");
+        assert_eq!(
+            decide_post_process(RecordingMode::Dictate, &with_key, true),
+            CloudPostProcessAction::Polish
+        );
+        assert_eq!(
+            decide_post_process(RecordingMode::Translate, &with_key, true),
+            CloudPostProcessAction::Translate
+        );
+
+        let without_key = sample_settings(SttEngine::Local, true, "");
+        assert_eq!(
+            decide_post_process(RecordingMode::Dictate, &without_key, true),
+            CloudPostProcessAction::Skip
+        );
+        assert_eq!(
+            decide_post_process(RecordingMode::Translate, &without_key, true),
+            CloudPostProcessAction::TranslateBlockedNoKey
+        );
+    }
+
+    #[test]
+    fn cloud_stt_mode_continues_using_cloud_polish_and_translate() {
+        let s = sample_settings(SttEngine::Cloud, false, "sk-test-key");
+        assert_eq!(
+            decide_post_process(RecordingMode::Dictate, &s, true),
+            CloudPostProcessAction::Polish
+        );
+        assert_eq!(
+            decide_post_process(RecordingMode::Translate, &s, true),
+            CloudPostProcessAction::Translate
+        );
+    }
 }

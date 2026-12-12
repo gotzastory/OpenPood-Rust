@@ -39,6 +39,7 @@ describe("isSettingsDirty", () => {
     sttEngine: "cloud",
     localModelId: "large-v3-turbo-q5_0",
     localComputeDevice: "auto",
+    cloudApiEnabled: true,
   };
 
   it("is clean when nothing changed or before load", () => {
@@ -53,6 +54,7 @@ describe("isSettingsDirty", () => {
     expect(isSettingsDirty({ ...base, sttEngine: "local" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, localModelId: "small-q5_1" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, localComputeDevice: "cpu" }, base)).toBe(true);
+    expect(isSettingsDirty({ ...base, cloudApiEnabled: false }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, apiKey: "sk-x" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, apiKey: "   " }, base)).toBe(false);
   });

@@ -42,7 +42,10 @@ pub fn set_settings(
         state.local_models.unload_model();
     }
 
-    if updated.api_base_url != previous.api_base_url || api_key_changed {
+    if updated.api_base_url != previous.api_base_url
+        || api_key_changed
+        || updated.cloud_api_enabled != previous.cloud_api_enabled
+    {
         state.emit_provider_changed();
     }
 
