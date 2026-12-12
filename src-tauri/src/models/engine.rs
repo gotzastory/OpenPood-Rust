@@ -1,3 +1,4 @@
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -6,6 +7,14 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 
 use super::manager::ModelManager;
 use crate::storage::settings::ComputeDevice;
+
+unsafe extern "C" fn abort_callback_trampoline(user_data: *mut c_void) -> bool {
+    if user_data.is_null() {
+        return false;
+    }
+    let flag = unsafe { &*(user_data as *const AtomicBool) };
+    flag.load(Ordering::SeqCst)
+}
 
 pub struct LocalTranscribeRequest {
     pub model_id: String,
@@ -97,8 +106,14 @@ impl WhisperEngine {
             params.set_initial_prompt(initial_prompt);
         }
 
-        let abort_for_cb = abort.clone();
-        params.set_abort_callback_safe(move || abort_for_cb.load(Ordering::SeqCst));
+        // Work around whisper-rs 0.16.0 UB/leak in `set_abort_callback_safe`
+        // (double-boxes `dyn FnMut` but instantiates `trampoline::<F>`).
+        // `abort` stays alive on the stack for the entire `state.full(...)` call.
+        let abort_ptr = Arc::as_ptr(&abort) as *mut c_void;
+        unsafe {
+            params.set_abort_callback(Some(abort_callback_trampoline));
+            params.set_abort_callback_user_data(abort_ptr);
+        }
 
         state
             .full(params, samples)
@@ -316,5 +331,81 @@ mod tests {
         std::thread::sleep(Duration::from_millis(5));
         assert!(mgr.unload_if_idle(Duration::from_millis(1), false));
         assert!(mgr.runtime_info().loaded_model_id.is_none());
+    }
+
+    #[test]
+    fn abort_callback_trampoline_reads_atomic_flag_correctly() {
+        assert!(!unsafe { abort_callback_trampoline(std::ptr::null_mut()) });
+
+        let flag = Arc::new(AtomicBool::new(false));
+        let ptr = Arc::as_ptr(&flag) as *mut c_void;
+        assert!(!unsafe { abort_callback_trampoline(ptr) });
+
+        flag.store(true, Ordering::SeqCst);
+        assert!(unsafe { abort_callback_trampoline(ptr) });
+    }
+
+    #[test]
+    #[ignore = "requires downloaded local large-v3-turbo-q5_0.bin model"]
+    fn real_model_inference_vulkan_and_cpu_succeed() {
+        let local_app_data =
+            std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA must be set on Windows");
+        let model_path = PathBuf::from(local_app_data)
+            .join("com.openpood.desktop")
+            .join("models")
+            .join("large-v3-turbo-q5_0.bin");
+        assert!(
+            model_path.is_file(),
+            "expected local model at {}",
+            model_path.display()
+        );
+
+        // 1.5s of 16 kHz mono audio (quiet 440 Hz sine wave)
+        let sample_count = 16_000 + 8_000;
+        let samples: Vec<f32> = (0..sample_count)
+            .map(|i| 0.05 * (2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 16_000.0).sin())
+            .collect();
+
+        // 1. Vulkan GPU inference (use_gpu = true, flash_attn = true)
+        if WhisperEngine::vulkan_available() {
+            let gpu_ctx = WhisperEngine::load_context(&model_path, true)
+                .expect("load Vulkan context");
+            let abort = Arc::new(AtomicBool::new(false));
+            let gpu_out = WhisperEngine::run_inference(
+                &gpu_ctx,
+                &samples,
+                None,
+                "สวัสดีครับ",
+                abort,
+            );
+            assert!(
+                gpu_out.is_ok(),
+                "Vulkan inference failed: {:?}",
+                gpu_out.err()
+            );
+            drop(gpu_ctx);
+        }
+
+        // 2. CPU inference (use_gpu = false, flash_attn = false)
+        let cpu_ctx = WhisperEngine::load_context(&model_path, false)
+            .expect("load CPU context");
+        let abort = Arc::new(AtomicBool::new(false));
+        let cpu_out = WhisperEngine::run_inference(
+            &cpu_ctx,
+            &samples,
+            Some("th"),
+            "สวัสดีครับ",
+            abort,
+        );
+        assert!(
+            cpu_out.is_ok(),
+            "CPU inference failed: {:?}",
+            cpu_out.err()
+        );
+
+        // 3. Pre-aborted request must abort cleanly
+        let aborted = Arc::new(AtomicBool::new(true));
+        let abort_res = WhisperEngine::run_inference(&cpu_ctx, &samples, Some("th"), "", aborted);
+        assert!(abort_res.is_err());
     }
 }
