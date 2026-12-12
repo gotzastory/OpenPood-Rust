@@ -196,6 +196,14 @@ export function mountWidget(root: HTMLElement) {
       if (sttEngine === 'local') {
         payloadBuffer = await encodeWav16kMono(buffer);
         payloadMime = 'audio/wav';
+      } else if (typeof AudioContext !== 'undefined') {
+        try {
+          payloadBuffer = await encodeWav16kMono(buffer);
+          payloadMime = 'audio/wav';
+        } catch {
+          // Fall back to the recorded WebM container if browser decoding fails.
+          payloadMime = mimeType.split(';')[0]?.trim() || 'audio/webm';
+        }
       }
       await window.typeless.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
     } catch {

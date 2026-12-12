@@ -7,6 +7,7 @@ use regex::Regex;
 use reqwest::multipart::{Form, Part};
 use reqwest::Client;
 
+use crate::pipeline::openrouter_usage::is_openrouter_provider;
 use crate::runtime::{self, TH_EN_PROMPT_BIAS};
 use crate::storage::settings::{is_eleven_labs, is_gemini, AppSettings};
 
@@ -78,11 +79,97 @@ fn looks_wrong_language(text: &str) -> bool {
     unexpected_count >= 3 || unexpected_count as f64 / len >= 0.2
 }
 
-fn api_language(settings: &AppSettings) -> String {
-    if settings.language.is_empty() {
-        "th".to_string()
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SttMultipartPlan {
+    pub clean_mime: String,
+    pub ext: &'static str,
+    pub language: Option<String>,
+    pub prompt: Option<String>,
+}
+
+/// True when an OpenRouter model expects `/chat/completions` with `input_audio`
+/// rather than the dedicated `/audio/transcriptions` endpoint.
+pub(crate) fn is_openrouter_multimodal_audio_model(model: &str) -> bool {
+    let id = model.trim().to_ascii_lowercase();
+    if id.is_empty() {
+        return false;
+    }
+    if id.contains("transcribe")
+        || id.contains("whisper")
+        || id.contains("scribe")
+        || id.contains("asr")
+        || id.contains("-stt")
+        || id.contains("stt-")
+        || id.contains("parakeet")
+        || id.contains("chirp")
+        || id.contains("nova-")
+        || id.contains("azure-llm-speech")
+        || id.contains("universal-")
+    {
+        return false;
+    }
+    id.starts_with("google/gemini-")
+        || id.starts_with("openai/gpt-audio")
+        || id.starts_with("openai/gpt-6")
+        || id.starts_with("mistralai/voxtral-small-24b-2507")
+        || id.starts_with("qwen/qwen3.8-omni")
+        || id.starts_with("meta/muse-")
+        || id.starts_with("xiaomi/mimo-")
+        || id.starts_with("nvidia/nemotron-3-nano-omni")
+}
+
+/// Whisper-compatible `prompt` biasing is rejected or unsupported by several
+/// OpenRouter dedicated STT providers (e.g., Microsoft MAI-Transcribe 2.5 via Azure).
+pub(crate) fn supports_whisper_prompt(api_base_url: &str, model: &str) -> bool {
+    if !is_openrouter_provider(api_base_url) {
+        return true;
+    }
+    let id = model.trim().to_ascii_lowercase();
+    id.starts_with("openai/whisper")
+        || id.starts_with("openai/gpt-")
+        || id.starts_with("google/gemini-")
+        || id.starts_with("mistralai/voxtral-")
+}
+
+pub(crate) fn build_stt_multipart_plan(
+    settings: &AppSettings,
+    mime_type: &str,
+    requested_language: &str,
+    prompt_bias: &str,
+) -> SttMultipartPlan {
+    let clean_mime = mime_type
+        .split(';')
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("audio/wav")
+        .to_string();
+    let ext = if clean_mime.contains("webm") {
+        "webm"
     } else {
-        settings.language.clone()
+        "wav"
+    };
+    let use_prompt = supports_whisper_prompt(&settings.api_base_url, &settings.model);
+    let trimmed_lang = requested_language.trim();
+    let language = if !trimmed_lang.is_empty() {
+        Some(trimmed_lang.to_string())
+    } else if is_openrouter_provider(&settings.api_base_url) && !use_prompt {
+        // Let multilingual models with built-in language ID / code-switching auto-detect.
+        None
+    } else {
+        Some("th".to_string())
+    };
+    let prompt = if use_prompt {
+        Some(build_prompt(prompt_bias))
+    } else {
+        None
+    };
+
+    SttMultipartPlan {
+        clean_mime,
+        ext,
+        language,
+        prompt,
     }
 }
 
@@ -137,7 +224,7 @@ pub async fn transcribe_audio(
         ));
     }
 
-    let language = api_language(settings);
+    let language = settings.language.trim().to_string();
     let mut text = request_transcription(
         client,
         audio,
@@ -146,6 +233,7 @@ pub async fn transcribe_audio(
         prompt_bias,
         &language,
         abort,
+        false,
     )
     .await?;
 
@@ -159,6 +247,7 @@ pub async fn transcribe_audio(
             &retry_bias,
             "th",
             abort,
+            false,
         )
         .await?;
     }
@@ -171,6 +260,25 @@ pub async fn transcribe_audio(
     Ok(text)
 }
 
+/// Runs a single live probe against the configured STT model using a short WAV sample.
+/// An empty transcript on HTTP 200 is treated as success because the probe audio is silent.
+pub async fn probe_transcription(
+    client: &Client,
+    audio: &[u8],
+    mime_type: &str,
+    settings: &AppSettings,
+    abort: &AtomicBool,
+) -> Result<String, TranscriptionError> {
+    if settings.api_key.is_empty() {
+        return Err(TranscriptionError::new(
+            "ยังไม่ได้ตั้งค่า API key ในหน้า Settings",
+        ));
+    }
+    let language = settings.language.trim();
+    request_transcription(client, audio, mime_type, settings, "", language, abort, true).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn request_transcription(
     client: &Client,
     audio: &[u8],
@@ -179,12 +287,23 @@ async fn request_transcription(
     prompt_bias: &str,
     language: &str,
     abort: &AtomicBool,
+    allow_empty: bool,
 ) -> Result<String, TranscriptionError> {
-    request_provider_transcription(client, audio, mime_type, settings, prompt_bias, language, abort)
-        .await
-        .map(|text| strip_special_tokens(&text))
+    request_provider_transcription(
+        client,
+        audio,
+        mime_type,
+        settings,
+        prompt_bias,
+        language,
+        abort,
+        allow_empty,
+    )
+    .await
+    .map(|text| strip_special_tokens(&text))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn request_provider_transcription(
     client: &Client,
     audio: &[u8],
@@ -193,16 +312,33 @@ async fn request_provider_transcription(
     prompt_bias: &str,
     language: &str,
     abort: &AtomicBool,
+    allow_empty: bool,
 ) -> Result<String, TranscriptionError> {
     if is_eleven_labs(settings) {
-        return eleven_labs_transcribe(client, audio, mime_type, settings, language, abort)
+        return eleven_labs_transcribe(client, audio, mime_type, settings, language, abort, allow_empty)
             .await
             .map_err(|e| TranscriptionError::new(e.to_string()));
     }
     if is_gemini(settings) {
-        return gemini_transcribe(client, audio, mime_type, settings, prompt_bias, language, abort)
+        return gemini_transcribe(client, audio, mime_type, settings, prompt_bias, language, abort, allow_empty)
             .await
             .map_err(|e| TranscriptionError::new(e.to_string()));
+    }
+    if is_openrouter_provider(&settings.api_base_url)
+        && is_openrouter_multimodal_audio_model(&settings.model)
+    {
+        return openrouter_chat_audio_transcribe(
+            client,
+            audio,
+            mime_type,
+            settings,
+            prompt_bias,
+            language,
+            abort,
+            allow_empty,
+        )
+        .await
+        .map_err(|e| TranscriptionError::new(e.to_string()));
     }
     openai_compatible_transcribe(
         client,
@@ -212,11 +348,13 @@ async fn request_provider_transcription(
         prompt_bias,
         language,
         abort,
+        allow_empty,
     )
     .await
     .map_err(|e| TranscriptionError::new(e.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn openai_compatible_transcribe(
     client: &Client,
     audio: &[u8],
@@ -225,21 +363,22 @@ async fn openai_compatible_transcribe(
     prompt_bias: &str,
     language: &str,
     abort: &AtomicBool,
+    allow_empty: bool,
 ) -> Result<String, ProviderRequestError> {
-    let ext = if mime_type.contains("webm") {
-        "webm"
-    } else {
-        "wav"
-    };
+    let plan = build_stt_multipart_plan(settings, mime_type, language, prompt_bias);
     let part = Part::bytes(audio.to_vec())
-        .file_name(format!("audio.{ext}"))
-        .mime_str(mime_type)
+        .file_name(format!("audio.{}", plan.ext))
+        .mime_str(&plan.clean_mime)
         .map_err(|_| ProviderRequestError::new("invalid audio mime"))?;
-    let form = Form::new()
+    let mut form = Form::new()
         .part("file", part)
-        .text("model", settings.model.clone())
-        .text("language", language.to_string())
-        .text("prompt", build_prompt(prompt_bias));
+        .text("model", settings.model.clone());
+    if let Some(lang) = plan.language {
+        form = form.text("language", lang);
+    }
+    if let Some(prompt) = plan.prompt {
+        form = form.text("prompt", prompt);
+    }
 
     let url = format!(
         "{}/audio/transcriptions",
@@ -251,9 +390,80 @@ async fn openai_compatible_transcribe(
         .multipart(form);
 
     let data = provider_json(req, "Transcription API", runtime::STT_TIMEOUT_MS, abort).await?;
+    if allow_empty && data.get("text").and_then(|v| v.as_str()).is_some() {
+        return Ok(data
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string());
+    }
     response_text(data.get("text"), "Transcription API")
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn openrouter_chat_audio_transcribe(
+    client: &Client,
+    audio: &[u8],
+    mime_type: &str,
+    settings: &AppSettings,
+    prompt_bias: &str,
+    language: &str,
+    abort: &AtomicBool,
+    allow_empty: bool,
+) -> Result<String, ProviderRequestError> {
+    let clean_mime = mime_type.split(';').next().unwrap_or("audio/wav").trim();
+    let format = if clean_mime.contains("webm") {
+        "webm"
+    } else {
+        "wav"
+    };
+    let prompt = build_gemini_prompt(prompt_bias, language);
+    let url = format!(
+        "{}/chat/completions",
+        settings.api_base_url.trim_end_matches('/')
+    );
+    let body = serde_json::json!({
+        "model": settings.model,
+        "messages": [{
+            "role": "user",
+            "content": [
+                { "type": "text", "text": prompt },
+                {
+                    "type": "input_audio",
+                    "input_audio": {
+                        "data": STANDARD.encode(audio),
+                        "format": format
+                    }
+                }
+            ]
+        }],
+        "temperature": 0.1
+    });
+    let req = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", settings.api_key))
+        .header("Content-Type", "application/json")
+        .json(&body);
+
+    let data = provider_json(req, "OpenRouter Audio API", runtime::STT_TIMEOUT_MS, abort).await?;
+    let content = data
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"));
+    if allow_empty && content.and_then(|v| v.as_str()).is_some() {
+        return Ok(content
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string());
+    }
+    response_text(content, "OpenRouter Audio API")
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn eleven_labs_transcribe(
     client: &Client,
     audio: &[u8],
@@ -261,8 +471,10 @@ async fn eleven_labs_transcribe(
     settings: &AppSettings,
     language: &str,
     abort: &AtomicBool,
+    allow_empty: bool,
 ) -> Result<String, ProviderRequestError> {
-    let ext = if mime_type.contains("webm") {
+    let clean_mime = mime_type.split(';').next().unwrap_or("audio/wav").trim();
+    let ext = if clean_mime.contains("webm") {
         "webm"
     } else {
         "wav"
@@ -274,12 +486,13 @@ async fn eleven_labs_transcribe(
     };
     let part = Part::bytes(audio.to_vec())
         .file_name(format!("audio.{ext}"))
-        .mime_str(mime_type)
+        .mime_str(clean_mime)
         .map_err(|_| ProviderRequestError::new("invalid audio mime"))?;
+    let lang = if language.is_empty() { "th" } else { language };
     let form = Form::new()
         .part("file", part)
         .text("model_id", model)
-        .text("language_code", language.to_string())
+        .text("language_code", lang.to_string())
         .text("tag_audio_events", "false")
         .text("diarize", "false")
         .text("timestamps_granularity", "none");
@@ -291,9 +504,18 @@ async fn eleven_labs_transcribe(
     let req = client.post(&url).header("xi-api-key", &settings.api_key).multipart(form);
 
     let data = provider_json(req, "ElevenLabs STT", runtime::STT_TIMEOUT_MS, abort).await?;
+    if allow_empty && data.get("text").and_then(|v| v.as_str()).is_some() {
+        return Ok(data
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .trim()
+            .to_string());
+    }
     response_text(data.get("text"), "ElevenLabs STT")
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn gemini_transcribe(
     client: &Client,
     audio: &[u8],
@@ -302,6 +524,7 @@ async fn gemini_transcribe(
     prompt_bias: &str,
     language: &str,
     abort: &AtomicBool,
+    allow_empty: bool,
 ) -> Result<String, ProviderRequestError> {
     if audio.len() > 18 * 1024 * 1024 {
         return Err(ProviderRequestError::new(
@@ -343,10 +566,12 @@ async fn gemini_transcribe(
     let mut out = String::new();
     if let Some(parts) = parts {
         for part in parts {
-            out.push_str(&response_text(part.get("text"), "Gemini API")?);
+            if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                out.push_str(t);
+            }
         }
     }
-    if out.trim().is_empty() {
+    if out.trim().is_empty() && !allow_empty {
         return Err(ProviderRequestError::new(
             "Gemini ไม่พบข้อความหรือปฏิเสธคำขอ — ลองใหม่อีกครั้ง",
         ));
@@ -356,7 +581,78 @@ async fn gemini_transcribe(
 
 #[cfg(test)]
 mod tests {
-    use super::{looks_wrong_language, strip_special_tokens};
+    use super::{
+        build_stt_multipart_plan, is_openrouter_multimodal_audio_model, looks_wrong_language,
+        strip_special_tokens, supports_whisper_prompt,
+    };
+    use crate::storage::settings::{AppSettings, ComputeDevice, SttEngine};
+
+    fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
+        AppSettings {
+            api_key: "sk-test".into(),
+            api_base_url: base_url.into(),
+            model: model.into(),
+            hotkey: "Control+Space".into(),
+            language: language.into(),
+            mic_device_id: String::new(),
+            launch_at_startup: false,
+            play_sound: true,
+            max_duration_sec: 120,
+            onboarding_completed: true,
+            strip_fillers_enabled: true,
+            ai_polish_enabled: false,
+            chat_model: "google/gemini-2.5-flash-lite".into(),
+            translate_hotkey: "Control+Alt+T".into(),
+            translate_target_lang: "en".into(),
+            save_history: true,
+            stt_engine: SttEngine::Cloud,
+            local_model_id: "large-v3-turbo-q5_0".into(),
+            local_compute_device: ComputeDevice::Auto,
+            local_idle_unload_sec: 300,
+            cloud_api_enabled: true,
+        }
+    }
+
+    #[test]
+    fn mai_transcribe_skips_prompt_auto_language_and_strips_codec_mime() {
+        let s = test_settings("https://openrouter.ai/api/v1", "microsoft/mai-transcribe-2.5", "");
+        assert!(!is_openrouter_multimodal_audio_model(&s.model));
+        assert!(!supports_whisper_prompt(&s.api_base_url, &s.model));
+
+        let auto_plan = build_stt_multipart_plan(&s, "audio/webm;codecs=opus", "", "OpenPood");
+        assert_eq!(auto_plan.clean_mime, "audio/webm");
+        assert_eq!(auto_plan.ext, "webm");
+        assert_eq!(auto_plan.language, None);
+        assert_eq!(auto_plan.prompt, None);
+
+        let wav_th_plan = build_stt_multipart_plan(&s, "audio/wav", "th", "OpenPood");
+        assert_eq!(wav_th_plan.clean_mime, "audio/wav");
+        assert_eq!(wav_th_plan.ext, "wav");
+        assert_eq!(wav_th_plan.language.as_deref(), Some("th"));
+        assert_eq!(wav_th_plan.prompt, None);
+    }
+
+    #[test]
+    fn whisper_models_keep_prompt_and_default_th_language() {
+        let s = test_settings("https://openrouter.ai/api/v1", "openai/whisper-large-v3-turbo", "");
+        assert!(!is_openrouter_multimodal_audio_model(&s.model));
+        assert!(supports_whisper_prompt(&s.api_base_url, &s.model));
+
+        let plan = build_stt_multipart_plan(&s, "audio/wav", "", "OpenPood");
+        assert_eq!(plan.language.as_deref(), Some("th"));
+        assert!(plan.prompt.as_deref().unwrap_or_default().contains("OpenPood"));
+    }
+
+    #[test]
+    fn detects_openrouter_multimodal_chat_audio_models() {
+        assert!(is_openrouter_multimodal_audio_model("google/gemini-2.5-flash-lite"));
+        assert!(is_openrouter_multimodal_audio_model("google/gemini-3.5-flash-lite"));
+        assert!(is_openrouter_multimodal_audio_model("openai/gpt-audio-mini"));
+        assert!(!is_openrouter_multimodal_audio_model("microsoft/mai-transcribe-2.5"));
+        assert!(!is_openrouter_multimodal_audio_model("google/gemini-3.5-transcribe"));
+        assert!(!is_openrouter_multimodal_audio_model("qwen/qwen-audio-3.1-asr-flash"));
+        assert!(!is_openrouter_multimodal_audio_model("cohere/transcribe-2"));
+    }
 
     #[test]
     fn detects_vietnamese_diacritics() {

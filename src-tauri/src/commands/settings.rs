@@ -1,7 +1,56 @@
+use serde::Deserialize;
 use tauri::State;
 
 use crate::app_state::AppState;
+use crate::pipeline::openrouter_models::{
+    fetch_openrouter_catalog, test_cloud_connection as run_cloud_test, CloudTestResult,
+    OpenRouterCatalog,
+};
 use crate::storage::settings::RendererSettings;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestCloudRequest {
+    pub api_key: Option<String>,
+    pub api_base_url: String,
+    pub model: String,
+    pub chat_model: String,
+    pub language: Option<String>,
+    pub test_stt: bool,
+    pub test_chat: bool,
+}
+
+#[tauri::command]
+pub async fn fetch_openrouter_models(
+    state: State<'_, AppState>,
+) -> Result<OpenRouterCatalog, String> {
+    let http = state.http.clone();
+    fetch_openrouter_catalog(&http).await
+}
+
+#[tauri::command]
+pub async fn test_cloud_connection(
+    state: State<'_, AppState>,
+    request: TestCloudRequest,
+) -> Result<CloudTestResult, String> {
+    let mut settings = state.settings.get();
+    if let Some(key) = request
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        settings.api_key = key.to_string();
+    }
+    settings.api_base_url = request.api_base_url.trim().to_string();
+    settings.model = request.model.trim().to_string();
+    settings.chat_model = request.chat_model.trim().to_string();
+    if let Some(lang) = request.language {
+        settings.language = lang;
+    }
+    let http = state.http.clone();
+    Ok(run_cloud_test(&http, &settings, request.test_stt, request.test_chat).await)
+}
 
 #[tauri::command]
 pub fn get_settings(state: State<'_, AppState>) -> RendererSettings {
@@ -32,7 +81,10 @@ pub fn set_settings(
     }
 
     if updated.launch_at_startup != previous.launch_at_startup {
-        crate::runtime::autostart::apply_launch_at_startup(&state.app_handle, updated.launch_at_startup);
+        crate::runtime::autostart::apply_launch_at_startup(
+            &state.app_handle,
+            updated.launch_at_startup,
+        );
     }
 
     if (previous.stt_engine == crate::storage::settings::SttEngine::Local

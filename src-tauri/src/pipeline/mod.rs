@@ -1,6 +1,7 @@
 pub mod fillers;
 pub mod llm;
 pub mod local_stt;
+pub mod openrouter_models;
 pub mod openrouter_usage;
 pub mod polish;
 pub mod provider;

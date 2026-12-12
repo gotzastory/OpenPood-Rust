@@ -138,6 +138,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::settings::get_settings,
             commands::settings::set_settings,
+            commands::settings::fetch_openrouter_models,
+            commands::settings::test_cloud_connection,
             commands::transcription::run_transcription,
             commands::transcription::cancel_transcription,
             commands::transcription::set_recording_state,

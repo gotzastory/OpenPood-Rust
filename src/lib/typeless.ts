@@ -3,13 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   AppProfile,
   AppSettings,
+  CloudTestResult,
   CorrectionRule,
   HistoryEntry,
   HistoryStats,
   LocalModelInfo,
   LocalModelProgress,
   LocalRuntimeInfo,
+  OpenRouterCatalog,
   RecordingMode,
+  TestCloudRequest,
   TranscribeResult,
   UsageResult,
   WidgetState,
@@ -41,6 +44,10 @@ export const typeless = {
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
   setSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
     invoke("set_settings", { partial }),
+  fetchOpenRouterModels: (): Promise<OpenRouterCatalog> =>
+    invoke("fetch_openrouter_models"),
+  testCloudConnection: (request: TestCloudRequest): Promise<CloudTestResult> =>
+    invoke("test_cloud_connection", { request }),
   openMainWindow: (route = "/"): Promise<void> =>
     invoke("open_main_window", { route }),
   runTranscription: async (

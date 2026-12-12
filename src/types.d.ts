@@ -119,6 +119,36 @@ export type UsageResult =
   | { ok: true; usage: OpenRouterUsage }
   | { ok: false; error: string };
 
+export interface OpenRouterModelItem {
+  id: string;
+  name: string;
+}
+
+export interface OpenRouterCatalog {
+  sttModels: OpenRouterModelItem[];
+  multimodalAudioModels: OpenRouterModelItem[];
+  chatModels: OpenRouterModelItem[];
+}
+
+export interface TestCloudRequest {
+  apiKey?: string;
+  apiBaseUrl: string;
+  model: string;
+  chatModel: string;
+  language?: string;
+  testStt: boolean;
+  testChat: boolean;
+}
+
+export interface CloudTestResult {
+  ok: boolean;
+  summary: string;
+  sttOk?: boolean;
+  sttDetail?: string;
+  chatOk?: boolean;
+  chatDetail?: string;
+}
+
 export interface CorrectionRule {
   from: string;
   to: string;
@@ -148,6 +178,8 @@ interface TypelessApi {
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void;
   getSettings(): Promise<AppSettings>;
   setSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
+  fetchOpenRouterModels(): Promise<OpenRouterCatalog>;
+  testCloudConnection(request: TestCloudRequest): Promise<CloudTestResult>;
   openMainWindow(route?: string): Promise<void>;
   runTranscription(
     requestId: string,
