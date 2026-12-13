@@ -308,12 +308,10 @@ impl UpdaterManager {
         let updater = match app.updater() {
             Ok(u) => u,
             Err(err) => {
-                self.inner.lock().schedule.error_streak = self
-                    .inner
-                    .lock()
-                    .schedule
-                    .error_streak
-                    .saturating_add(1);
+                {
+                    let mut inner = self.inner.lock();
+                    inner.schedule.error_streak = inner.schedule.error_streak.saturating_add(1);
+                }
                 return self.set_and_emit(
                     app,
                     UpdateStatus {
