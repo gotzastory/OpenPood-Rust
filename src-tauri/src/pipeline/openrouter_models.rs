@@ -1,4 +1,8 @@
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -10,6 +14,9 @@ use crate::pipeline::provider::{provider_json, provider_json_with_limit};
 use crate::pipeline::transcribe::{is_openrouter_multimodal_audio_model, probe_transcription};
 use crate::runtime::{validate_api_base_url, CHAT_TIMEOUT_MS};
 use crate::storage::settings::{is_eleven_labs, AppSettings};
+use crate::storage::{ensure_store_dir, store_directory};
+
+const CATALOG_CACHE_FILENAME: &str = "openrouter-catalog.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +31,80 @@ pub struct OpenRouterCatalog {
     pub stt_models: Vec<OpenRouterModelItem>,
     pub multimodal_audio_models: Vec<OpenRouterModelItem>,
     pub chat_models: Vec<OpenRouterModelItem>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stt_prompt_support: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached: Option<bool>,
+}
+
+struct CatalogCacheState {
+    loaded: bool,
+    catalog: Option<OpenRouterCatalog>,
+}
+
+static CATALOG_CACHE: OnceLock<Mutex<CatalogCacheState>> = OnceLock::new();
+
+fn cache_mutex() -> &'static Mutex<CatalogCacheState> {
+    CATALOG_CACHE.get_or_init(|| {
+        Mutex::new(CatalogCacheState {
+            loaded: false,
+            catalog: None,
+        })
+    })
+}
+
+fn catalog_cache_path() -> PathBuf {
+    store_directory().join(CATALOG_CACHE_FILENAME)
+}
+
+pub(crate) fn load_catalog_from_path(path: &Path) -> Option<OpenRouterCatalog> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut catalog: OpenRouterCatalog = serde_json::from_str(&raw).ok()?;
+    catalog.cached = None;
+    Some(catalog)
+}
+
+pub(crate) fn save_catalog_to_path(path: &Path, catalog: &OpenRouterCatalog) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut to_persist = catalog.clone();
+    to_persist.cached = None;
+    let json = serde_json::to_string(&to_persist)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json)?;
+    std::fs::rename(&tmp, path)
+}
+
+pub(crate) fn get_cached_openrouter_catalog() -> Option<OpenRouterCatalog> {
+    let mut guard = cache_mutex().lock().ok()?;
+    if !guard.loaded {
+        guard.loaded = true;
+        guard.catalog = load_catalog_from_path(&catalog_cache_path());
+    }
+    guard.catalog.clone()
+}
+
+pub(crate) fn set_cached_openrouter_catalog(catalog: &OpenRouterCatalog) {
+    let mut to_store = catalog.clone();
+    to_store.cached = None;
+    if let Ok(mut guard) = cache_mutex().lock() {
+        guard.loaded = true;
+        guard.catalog = Some(to_store.clone());
+    }
+    if let Ok(dir) = ensure_store_dir() {
+        let _ = save_catalog_to_path(&dir.join(CATALOG_CACHE_FILENAME), &to_store);
+    }
+}
+
+fn unix_ms_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,15 +145,37 @@ fn parse_model_item(entry: &Value) -> Option<OpenRouterModelItem> {
     })
 }
 
+fn is_router_alias(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.starts_with('~') || lower == "openrouter/auto" || lower.starts_with("openrouter/auto-")
+}
+
 pub(crate) fn parse_openrouter_catalog(
     stt_json: &Value,
     all_json: &Value,
 ) -> OpenRouterCatalog {
-    let stt_models = stt_json
-        .get("data")
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(parse_model_item).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let mut stt_models = Vec::new();
+    let mut stt_ids = HashSet::new();
+    let mut stt_prompt_support = BTreeMap::new();
+
+    if let Some(arr) = stt_json.get("data").and_then(Value::as_array) {
+        for entry in arr {
+            let Some(item) = parse_model_item(entry) else {
+                continue;
+            };
+            let lower_id = item.id.to_ascii_lowercase();
+            if !stt_ids.insert(lower_id.clone()) {
+                continue;
+            }
+            if let Some(params) = entry.get("supported_parameters").and_then(Value::as_array) {
+                if !params.is_empty() {
+                    let supports_prompt = params.iter().any(|v| v.as_str() == Some("prompt"));
+                    stt_prompt_support.insert(lower_id, supports_prompt);
+                }
+            }
+            stt_models.push(item);
+        }
+    }
 
     let mut multimodal_audio_models = Vec::new();
     let mut chat_models = Vec::new();
@@ -81,20 +184,19 @@ pub(crate) fn parse_openrouter_catalog(
             let Some(item) = parse_model_item(entry) else {
                 continue;
             };
+            if item.id.ends_with(":batch") || is_router_alias(&item.id) {
+                continue;
+            }
             let arch = entry.get("architecture");
-            let outputs_text = has_modality(arch, "output_modalities", "text");
-            if !outputs_text {
+            if !has_modality(arch, "output_modalities", "text") {
                 continue;
             }
             if has_modality(arch, "input_modalities", "audio")
-                && !item.id.ends_with(":batch")
-                && is_openrouter_multimodal_audio_model(&item.id)
+                && !stt_ids.contains(&item.id.to_ascii_lowercase())
             {
                 multimodal_audio_models.push(item.clone());
             }
-            if !item.id.ends_with(":batch") {
-                chat_models.push(item);
-            }
+            chat_models.push(item);
         }
     }
 
@@ -102,6 +204,21 @@ pub(crate) fn parse_openrouter_catalog(
         stt_models,
         multimodal_audio_models,
         chat_models,
+        stt_prompt_support,
+        fetched_at: None,
+        cached: None,
+    }
+}
+
+pub(crate) fn resolve_offline_fallback(
+    cached: Option<OpenRouterCatalog>,
+    err: String,
+) -> Result<OpenRouterCatalog, String> {
+    if let Some(mut catalog) = cached {
+        catalog.cached = Some(true);
+        Ok(catalog)
+    } else {
+        Err(err)
     }
 }
 
@@ -132,12 +249,21 @@ pub async fn fetch_openrouter_catalog(http: &Client) -> Result<OpenRouterCatalog
         ),
     );
 
-    match (stt_res, all_res) {
-        (Ok(stt_json), Ok(all_json)) => Ok(parse_openrouter_catalog(&stt_json, &all_json)),
-        (Ok(stt_json), Err(_)) => Ok(parse_openrouter_catalog(&stt_json, &Value::Null)),
-        (Err(_), Ok(all_json)) => Ok(parse_openrouter_catalog(&Value::Null, &all_json)),
-        (Err(err), Err(_)) => Err(err.to_string()),
+    let parsed = match (stt_res, all_res) {
+        (Ok(stt_json), Ok(all_json)) => Some(parse_openrouter_catalog(&stt_json, &all_json)),
+        (Ok(stt_json), Err(_)) => Some(parse_openrouter_catalog(&stt_json, &Value::Null)),
+        (Err(_), Ok(all_json)) => Some(parse_openrouter_catalog(&Value::Null, &all_json)),
+        (Err(err), Err(_)) => {
+            return resolve_offline_fallback(get_cached_openrouter_catalog(), err.to_string());
+        }
+    };
+
+    if let Some(mut catalog) = parsed {
+        catalog.fetched_at = Some(unix_ms_now());
+        set_cached_openrouter_catalog(&catalog);
+        return Ok(catalog);
     }
+    Err("ดึงรายการโมเดลจาก OpenRouter ไม่สำเร็จ".into())
 }
 
 /// Generates a valid 0.5-second 16kHz mono 16-bit PCM WAV buffer for live STT probing.
@@ -317,7 +443,10 @@ pub async fn test_cloud_connection(
 
 #[cfg(test)]
 mod tests {
-    use super::{build_silent_wav_16k_mono, parse_openrouter_catalog};
+    use super::{
+        build_silent_wav_16k_mono, load_catalog_from_path, parse_openrouter_catalog,
+        resolve_offline_fallback, save_catalog_to_path,
+    };
     use serde_json::json;
 
     #[test]
@@ -333,8 +462,16 @@ mod tests {
     fn parses_stt_multimodal_and_chat_groups_from_openrouter_json() {
         let stt = json!({
             "data": [
-                { "id": "microsoft/mai-transcribe-2.5", "name": "Microsoft AI: MAI-Transcribe 2.5" },
-                { "id": "cohere/transcribe-2", "name": "Cohere: Transcribe 2" }
+                {
+                    "id": "microsoft/mai-transcribe-2.5",
+                    "name": "Microsoft AI: MAI-Transcribe 2.5",
+                    "supported_parameters": ["language", "temperature"]
+                },
+                {
+                    "id": "cohere/transcribe-2",
+                    "name": "Cohere: Transcribe 2",
+                    "supported_parameters": ["language", "prompt"]
+                }
             ]
         });
         let all = json!({
@@ -345,8 +482,23 @@ mod tests {
                     "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
                 },
                 {
+                    "id": "xiaomi/mimo-v2.6-flash",
+                    "name": "Xiaomi: MiMo v2.6 Flash",
+                    "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                },
+                {
+                    "id": "thinkingmachines/inkling",
+                    "name": "Thinking Machines: Inkling",
+                    "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                },
+                {
                     "id": "google/gemini-4-neon:batch",
                     "name": "Google: Gemini 4 Neon (batch)",
+                    "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                },
+                {
+                    "id": "openrouter/auto",
+                    "name": "OpenRouter Auto",
                     "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
                 },
                 {
@@ -358,8 +510,54 @@ mod tests {
         });
         let catalog = parse_openrouter_catalog(&stt, &all);
         assert_eq!(catalog.stt_models.len(), 2);
-        assert_eq!(catalog.multimodal_audio_models.len(), 1);
-        assert_eq!(catalog.multimodal_audio_models[0].id, "google/gemini-2.5-flash-lite");
-        assert_eq!(catalog.chat_models.len(), 2);
+        assert_eq!(catalog.stt_prompt_support.get("microsoft/mai-transcribe-2.5"), Some(&false));
+        assert_eq!(catalog.stt_prompt_support.get("cohere/transcribe-2"), Some(&true));
+        let multimodal_ids: Vec<&str> = catalog
+            .multimodal_audio_models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(
+            multimodal_ids,
+            vec![
+                "google/gemini-2.5-flash-lite",
+                "xiaomi/mimo-v2.6-flash",
+                "thinkingmachines/inkling",
+            ]
+        );
+        assert_eq!(catalog.chat_models.len(), 4);
+    }
+
+    #[test]
+    fn persists_catalog_to_disk_and_resolves_offline_fallback() {
+        let mut catalog = parse_openrouter_catalog(
+            &json!({ "data": [{ "id": "microsoft/mai-transcribe-2.5", "name": "MAI 2.5" }] }),
+            &json!({
+                "data": [{
+                    "id": "thinkingmachines/inkling",
+                    "name": "Inkling",
+                    "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                }]
+            }),
+        );
+        catalog.fetched_at = Some(1_700_000_000_000);
+
+        let temp_path = std::env::temp_dir()
+            .join(format!("openpood-catalog-test-{}.json", std::process::id()));
+        save_catalog_to_path(&temp_path, &catalog).expect("save catalog");
+        let loaded = load_catalog_from_path(&temp_path).expect("load catalog");
+        let _ = std::fs::remove_file(&temp_path);
+
+        assert_eq!(loaded.stt_models.len(), 1);
+        assert_eq!(loaded.multimodal_audio_models[0].id, "thinkingmachines/inkling");
+        assert_eq!(loaded.fetched_at, Some(1_700_000_000_000));
+        assert_eq!(loaded.cached, None);
+
+        let offline = resolve_offline_fallback(Some(loaded), "offline".into()).expect("fallback");
+        assert_eq!(offline.cached, Some(true));
+        assert_eq!(offline.multimodal_audio_models[0].id, "thinkingmachines/inkling");
+
+        let no_cache = resolve_offline_fallback(None, "offline".into());
+        assert!(no_cache.is_err());
     }
 }

@@ -7,6 +7,7 @@ use regex::Regex;
 use reqwest::multipart::{Form, Part};
 use reqwest::Client;
 
+use crate::pipeline::openrouter_models::{get_cached_openrouter_catalog, OpenRouterCatalog};
 use crate::pipeline::openrouter_usage::is_openrouter_provider;
 use crate::runtime::{self, TH_EN_PROMPT_BIAS};
 use crate::storage::settings::{is_eleven_labs, is_gemini, AppSettings};
@@ -89,10 +90,36 @@ pub(crate) struct SttMultipartPlan {
 
 /// True when an OpenRouter model expects `/chat/completions` with `input_audio`
 /// rather than the dedicated `/audio/transcriptions` endpoint.
+/// Consults the live/cached OpenRouter catalog first so newly added multimodal
+/// models route automatically without hardcoded prefix updates.
 pub(crate) fn is_openrouter_multimodal_audio_model(model: &str) -> bool {
+    let cached = get_cached_openrouter_catalog();
+    is_openrouter_multimodal_audio_model_with_catalog(model, cached.as_ref())
+}
+
+pub(crate) fn is_openrouter_multimodal_audio_model_with_catalog(
+    model: &str,
+    catalog: Option<&OpenRouterCatalog>,
+) -> bool {
     let id = model.trim().to_ascii_lowercase();
     if id.is_empty() {
         return false;
+    }
+    if let Some(cat) = catalog {
+        if cat
+            .stt_models
+            .iter()
+            .any(|item| item.id.trim().eq_ignore_ascii_case(&id))
+        {
+            return false;
+        }
+        if cat
+            .multimodal_audio_models
+            .iter()
+            .any(|item| item.id.trim().eq_ignore_ascii_case(&id))
+        {
+            return true;
+        }
     }
     if id.contains("transcribe")
         || id.contains("whisper")
@@ -120,11 +147,25 @@ pub(crate) fn is_openrouter_multimodal_audio_model(model: &str) -> bool {
 
 /// Whisper-compatible `prompt` biasing is rejected or unsupported by several
 /// OpenRouter dedicated STT providers (e.g., Microsoft MAI-Transcribe 2.5 via Azure).
+/// Prefers `supported_parameters` from the cached OpenRouter catalog when present,
+/// falling back to known provider-family heuristics.
 pub(crate) fn supports_whisper_prompt(api_base_url: &str, model: &str) -> bool {
+    let cached = get_cached_openrouter_catalog();
+    supports_whisper_prompt_with_catalog(api_base_url, model, cached.as_ref())
+}
+
+pub(crate) fn supports_whisper_prompt_with_catalog(
+    api_base_url: &str,
+    model: &str,
+    catalog: Option<&OpenRouterCatalog>,
+) -> bool {
     if !is_openrouter_provider(api_base_url) {
         return true;
     }
     let id = model.trim().to_ascii_lowercase();
+    if let Some(&supported) = catalog.and_then(|cat| cat.stt_prompt_support.get(&id)) {
+        return supported;
+    }
     id.starts_with("openai/whisper")
         || id.starts_with("openai/gpt-")
         || id.starts_with("google/gemini-")
@@ -582,10 +623,13 @@ async fn gemini_transcribe(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_stt_multipart_plan, is_openrouter_multimodal_audio_model, looks_wrong_language,
-        strip_special_tokens, supports_whisper_prompt,
+        build_stt_multipart_plan, is_openrouter_multimodal_audio_model,
+        is_openrouter_multimodal_audio_model_with_catalog, looks_wrong_language,
+        strip_special_tokens, supports_whisper_prompt, supports_whisper_prompt_with_catalog,
     };
+    use crate::pipeline::openrouter_models::{OpenRouterCatalog, OpenRouterModelItem};
     use crate::storage::settings::{AppSettings, ComputeDevice, SttEngine};
+    use std::collections::BTreeMap;
 
     fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
         AppSettings {
@@ -652,6 +696,56 @@ mod tests {
         assert!(!is_openrouter_multimodal_audio_model("google/gemini-3.5-transcribe"));
         assert!(!is_openrouter_multimodal_audio_model("qwen/qwen-audio-3.1-asr-flash"));
         assert!(!is_openrouter_multimodal_audio_model("cohere/transcribe-2"));
+    }
+
+    #[test]
+    fn uses_catalog_metadata_for_non_prefixed_multimodal_and_prompt_support() {
+        let mut stt_prompt_support = BTreeMap::new();
+        stt_prompt_support.insert("custom-vendor/custom-stt".into(), true);
+        stt_prompt_support.insert("openai/whisper-large-v3-turbo".into(), false);
+        let catalog = OpenRouterCatalog {
+            stt_models: vec![OpenRouterModelItem {
+                id: "microsoft/mai-transcribe-2.5".into(),
+                name: "MAI 2.5".into(),
+            }],
+            multimodal_audio_models: vec![
+                OpenRouterModelItem {
+                    id: "thinkingmachines/inkling".into(),
+                    name: "Inkling".into(),
+                },
+                OpenRouterModelItem {
+                    id: "xiaomi/mimo-v2.6-flash".into(),
+                    name: "MiMo v2.6 Flash".into(),
+                },
+            ],
+            chat_models: vec![],
+            stt_prompt_support,
+            fetched_at: None,
+            cached: None,
+        };
+
+        assert!(is_openrouter_multimodal_audio_model_with_catalog(
+            "thinkingmachines/inkling",
+            Some(&catalog)
+        ));
+        assert!(is_openrouter_multimodal_audio_model_with_catalog(
+            "xiaomi/mimo-v2.6-flash",
+            Some(&catalog)
+        ));
+        assert!(!is_openrouter_multimodal_audio_model_with_catalog(
+            "microsoft/mai-transcribe-2.5",
+            Some(&catalog)
+        ));
+        assert!(supports_whisper_prompt_with_catalog(
+            "https://openrouter.ai/api/v1",
+            "custom-vendor/custom-stt",
+            Some(&catalog)
+        ));
+        assert!(!supports_whisper_prompt_with_catalog(
+            "https://openrouter.ai/api/v1",
+            "openai/whisper-large-v3-turbo",
+            Some(&catalog)
+        ));
     }
 
     #[test]

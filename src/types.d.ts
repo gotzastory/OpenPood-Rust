@@ -128,6 +128,8 @@ export interface OpenRouterCatalog {
   sttModels: OpenRouterModelItem[];
   multimodalAudioModels: OpenRouterModelItem[];
   chatModels: OpenRouterModelItem[];
+  fetchedAt?: number;
+  cached?: boolean;
 }
 
 export interface TestCloudRequest {

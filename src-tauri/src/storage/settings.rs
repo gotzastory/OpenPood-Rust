@@ -148,7 +148,7 @@ fn default_stored() -> StoredSettings {
         api_key: None,
         rest: AppSettingsSansKey {
             api_base_url: "https://openrouter.ai/api/v1".into(),
-            model: "openai/whisper-large-v3-turbo".into(),
+            model: "microsoft/mai-transcribe-2.5".into(),
             hotkey: "Control+Space".into(),
             language: String::new(),
             mic_device_id: String::new(),
@@ -158,7 +158,7 @@ fn default_stored() -> StoredSettings {
             onboarding_completed: false,
             strip_fillers_enabled: true,
             ai_polish_enabled: false,
-            chat_model: "google/gemini-3.5-flash-lite".into(),
+            chat_model: "google/gemini-2.5-flash-lite".into(),
             translate_hotkey: "Control+Alt+T".into(),
             translate_target_lang: "en".into(),
             save_history: true,
@@ -444,11 +444,10 @@ mod tests {
     }
 
     #[test]
-    fn catalog_has_models_added_in_openpood_pr_16() {
+    fn catalog_contains_minimal_openrouter_fallback_defaults() {
         for id in [
             "microsoft/mai-transcribe-2.5",
-            "microsoft/azure-llm-speech",
-            "fish-audio/transcribe-2-pro:free",
+            "google/gemini-2.5-flash-lite",
         ] {
             assert!(MODEL_CATALOG.contains(&format!("\"{id}\"")), "{id} missing");
         }

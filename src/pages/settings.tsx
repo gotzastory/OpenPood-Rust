@@ -168,8 +168,11 @@ export function SettingsPage() {
     try {
       const catalog = await window.typeless.fetchOpenRouterModels();
       setOpenRouterCatalog(catalog);
+      const prefix = catalog.cached
+        ? "ออฟไลน์ — ใช้รายการที่แคชไว้"
+        : "อัปเดตจาก OpenRouter แล้ว";
       setCatalogNote(
-        `อัปเดตจาก OpenRouter แล้ว (STT ${catalog.sttModels.length} · Multimodal ${catalog.multimodalAudioModels.length} · Chat ${catalog.chatModels.length})`,
+        `${prefix} (STT ${catalog.sttModels.length} · Multimodal ${catalog.multimodalAudioModels.length} · Chat ${catalog.chatModels.length})`,
       );
     } catch {
       if (!silent) {
@@ -326,7 +329,8 @@ export function SettingsPage() {
 
   const isOpenRouter = provider === "openrouter";
   const models = provider === "custom" ? [] : PROVIDER_PRESETS[provider].models;
-  const openRouterModelIsMultimodal = isOpenRouter && isOpenRouterMultimodalAudioModel(form.model);
+  const openRouterModelIsMultimodal =
+    isOpenRouter && isOpenRouterMultimodalAudioModel(form.model, openRouterCatalog);
   const isLocal = form.sttEngine === "local";
   const sttOnly = !isLocal && isElevenLabsProvider(form);
   const hasAnyApiKey = form.hasApiKey || Boolean(form.apiKey.trim());

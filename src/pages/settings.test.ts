@@ -68,32 +68,33 @@ describe("isSettingsDirty", () => {
 });
 
 describe("OpenRouter model catalogs", () => {
-  it("includes new OpenRouter STT models and removes retired IDs", () => {
-    const ids = new Set(OPENROUTER_MODELS.map((m) => m.id));
-    for (const id of [
-      "microsoft/mai-transcribe-2.5",
-      "cohere/transcribe-2",
-      "cohere/transcribe-2-nano",
-      "qwen/qwen-audio-3.1-asr-flash",
-      "qwen/qwen-audio-3.1-asr-flash-filetrans",
-      "mistralai/voxtral-small-transcribe-3-0:batch",
-      "mistralai/voxtral-mini-transcribe-3-0:batch",
-    ]) {
-      expect(ids.has(id)).toBe(true);
-    }
-    expect(ids.has("qwen/qwen3-asr-flash-2026-02-10")).toBe(false);
-    expect(ids.has("x-ai/grok-stt-1.0")).toBe(false);
+  it("provides minimal OpenRouter offline fallback defaults", () => {
+    expect(OPENROUTER_MODELS.map((m) => m.id)).toEqual(["microsoft/mai-transcribe-2.5"]);
+    expect(OPENROUTER_MULTIMODAL_AUDIO_MODELS.map((m) => m.id)).toEqual([
+      "google/gemini-2.5-flash-lite",
+    ]);
+    expect(OPENROUTER_CHAT_MODELS.map((m) => m.id)).toEqual([
+      "google/gemini-2.5-flash-lite",
+    ]);
   });
 
-  it("distinguishes Dedicated STT from Multimodal Chat audio models", () => {
+  it("distinguishes Dedicated STT from Multimodal Chat audio models using live catalog metadata", () => {
     expect(isOpenRouterMultimodalAudioModel("microsoft/mai-transcribe-2.5")).toBe(false);
     expect(isOpenRouterMultimodalAudioModel("cohere/transcribe-2")).toBe(false);
     expect(isOpenRouterMultimodalAudioModel("google/gemini-3.5-transcribe")).toBe(false);
     expect(isOpenRouterMultimodalAudioModel("google/gemini-2.5-flash-lite")).toBe(true);
     expect(isOpenRouterMultimodalAudioModel("openai/gpt-audio-mini")).toBe(true);
-    expect(OPENROUTER_MULTIMODAL_AUDIO_MODELS.length).toBeGreaterThan(0);
-    expect(OPENROUTER_CHAT_MODELS.map((m) => m.id)).toContain("google/gemini-2.5-flash-lite");
-    expect(OPENROUTER_CHAT_MODELS.map((m) => m.id)).toContain("deepseek/deepseek-v3.2");
+
+    const liveCatalog = {
+      sttModels: [{ id: "microsoft/mai-transcribe-2.5", name: "MAI 2.5" }],
+      multimodalAudioModels: [
+        { id: "thinkingmachines/inkling", name: "Inkling" },
+        { id: "xiaomi/mimo-v2.6-flash", name: "MiMo v2.6 Flash" },
+      ],
+    };
+    expect(isOpenRouterMultimodalAudioModel("thinkingmachines/inkling", liveCatalog)).toBe(true);
+    expect(isOpenRouterMultimodalAudioModel("xiaomi/mimo-v2.6-flash", liveCatalog)).toBe(true);
+    expect(isOpenRouterMultimodalAudioModel("microsoft/mai-transcribe-2.5", liveCatalog)).toBe(false);
   });
 
   it("merges live OpenRouter models without duplicating presets", () => {
