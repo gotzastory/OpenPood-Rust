@@ -41,7 +41,10 @@ describe("isSettingsDirty", () => {
     language: "",
     translateTargetLang: "en",
     stripFillersEnabled: true,
+    thaiMaiYamokEnabled: true,
+    allowQuestionMark: true,
     aiPolishEnabled: false,
+    polishCustomRules: "",
     chatModel: "c",
     micDeviceId: "",
     maxDurationSec: 120,
@@ -63,6 +66,9 @@ describe("isSettingsDirty", () => {
   it("is dirty after a field change or a typed API key", () => {
     expect(isSettingsDirty({ ...base, maxDurationSec: 60 }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, playSound: false }, base)).toBe(true);
+    expect(isSettingsDirty({ ...base, thaiMaiYamokEnabled: false }, base)).toBe(true);
+    expect(isSettingsDirty({ ...base, allowQuestionMark: false }, base)).toBe(true);
+    expect(isSettingsDirty({ ...base, polishCustomRules: "ห้ามแก้ชื่อ" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, sttEngine: "local" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, localModelId: "small-q5_1" }, base)).toBe(true);
     expect(isSettingsDirty({ ...base, localComputeDevice: "cpu" }, base)).toBe(true);

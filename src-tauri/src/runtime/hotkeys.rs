@@ -33,9 +33,31 @@ impl HotkeyRegistry {
     }
 }
 
+pub fn has_duplicate_hotkey(settings: &crate::storage::settings::AppSettings) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    for accel in [&settings.hotkey, &settings.raw_dictate_hotkey, &settings.translate_hotkey] {
+        let trimmed = accel.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed = tauri_accelerator(trimmed);
+        let key = parsed
+            .parse::<Shortcut>()
+            .map(|s| format!("id:{}", s.id()))
+            .unwrap_or_else(|_| format!("str:{}", trimmed.to_ascii_lowercase()));
+        if !seen.insert(key) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn register_hotkeys(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let settings = state.settings.get();
+    if has_duplicate_hotkey(&settings) {
+        return Err("ปุ่มลัดนี้ซ้ำกับโหมดอื่น กรุณาเลือกปุ่มลัดอื่น".into());
+    }
     let registry = app.state::<HotkeyRegistry>();
     let gs = app.global_shortcut();
 
@@ -45,6 +67,7 @@ pub fn register_hotkeys(app: AppHandle) -> Result<(), String> {
 
     let bindings = [
         (settings.hotkey.clone(), "dictate"),
+        (settings.raw_dictate_hotkey.clone(), "dictate-raw"),
         (settings.translate_hotkey.clone(), "translate"),
     ];
 

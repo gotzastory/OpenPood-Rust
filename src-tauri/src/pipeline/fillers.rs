@@ -69,7 +69,7 @@ pub fn strip_fillers(text: &str) -> String {
 pub fn normalize_thai_spacing(text: &str) -> String {
     static THAI: OnceLock<Regex> = OnceLock::new();
     static TABS: OnceLock<Regex> = OnceLock::new();
-    let thai = THAI.get_or_init(|| Regex::new(r"([฀-๿])\s+([฀-๿])").unwrap());
+    let thai = THAI.get_or_init(|| Regex::new(r"([\u0E00-\u0E45\u0E47-\u0E7F])\s+([\u0E00-\u0E7F])").unwrap());
     // Capture form only merges pairs; repeat until stable (lookahead did one pass).
     let mut out = text.to_string();
     loop {

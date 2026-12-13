@@ -48,7 +48,10 @@ export type SettingsForm = Pick<
   | "language"
   | "translateTargetLang"
   | "stripFillersEnabled"
+  | "thaiMaiYamokEnabled"
+  | "allowQuestionMark"
   | "aiPolishEnabled"
+  | "polishCustomRules"
   | "chatModel"
   | "micDeviceId"
   | "maxDurationSec"
@@ -86,10 +89,16 @@ const TRANSLATE_LANGUAGES: Record<string, string> = {
   vi: "เวียดนาม",
 };
 
-type ShortcutKey = "hotkey" | "translateHotkey";
+type ShortcutKey = "hotkey" | "rawDictateHotkey" | "translateHotkey";
 
-const SHORTCUTS: { key: ShortcutKey; name: string }[] = [
+const SHORTCUTS: { key: ShortcutKey; name: string; hint?: string; optional?: boolean }[] = [
   { key: "hotkey", name: "Dictate" },
+  {
+    key: "rawDictateHotkey",
+    name: "Dictate (ไม่เกลา AI)",
+    hint: "ไม่บังคับ · ข้าม AI Polish เฉพาะรอบนี้",
+    optional: true,
+  },
   { key: "translateHotkey", name: "Translate" },
 ];
 
@@ -110,7 +119,10 @@ function initialForm(settings: AppSettings): SettingsForm {
     language: settings.language,
     translateTargetLang: settings.translateTargetLang,
     stripFillersEnabled: settings.stripFillersEnabled,
+    thaiMaiYamokEnabled: settings.thaiMaiYamokEnabled,
+    allowQuestionMark: settings.allowQuestionMark,
     aiPolishEnabled: settings.aiPolishEnabled,
+    polishCustomRules: settings.polishCustomRules,
     chatModel: settings.chatModel,
     micDeviceId: settings.micDeviceId,
     maxDurationSec: settings.maxDurationSec,
@@ -153,7 +165,11 @@ export function SettingsPage() {
         if (!active) return;
         setForm(initialForm(settings));
         setSavedForm(initialForm(settings));
-        setHotkeys({ hotkey: settings.hotkey, translateHotkey: settings.translateHotkey });
+        setHotkeys({
+          hotkey: settings.hotkey,
+          rawDictateHotkey: settings.rawDictateHotkey,
+          translateHotkey: settings.translateHotkey,
+        });
         setProvider(detectProvider(settings.apiBaseUrl));
       })
       .catch((error: unknown) => {
@@ -270,7 +286,11 @@ export function SettingsPage() {
   // Only the hotkey is sent, so unsaved form edits are neither saved nor reset.
   const saveShortcut = async (key: ShortcutKey, hotkey: string) => {
     const next = await window.typeless.setSettings({ [key]: hotkey });
-    setHotkeys({ hotkey: next.hotkey, translateHotkey: next.translateHotkey });
+    setHotkeys({
+      hotkey: next.hotkey,
+      rawDictateHotkey: next.rawDictateHotkey,
+      translateHotkey: next.translateHotkey,
+    });
     setMessage({ text: "บันทึกคีย์ลัดแล้ว", kind: "success" });
     window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
   };
@@ -287,7 +307,10 @@ export function SettingsPage() {
         language: form.language,
         translateTargetLang: form.translateTargetLang,
         stripFillersEnabled: form.stripFillersEnabled,
+        thaiMaiYamokEnabled: form.thaiMaiYamokEnabled,
+        allowQuestionMark: form.allowQuestionMark,
         aiPolishEnabled: isElevenLabsProvider(form) ? false : form.aiPolishEnabled,
+        polishCustomRules: form.polishCustomRules,
         chatModel: form.chatModel.trim(),
         micDeviceId: form.micDeviceId,
         maxDurationSec: Number(form.maxDurationSec) || 120,
@@ -680,7 +703,12 @@ export function SettingsPage() {
           <ul className="flex flex-col gap-3">
             {SHORTCUTS.map((shortcut) => (
               <li key={shortcut.key} className="settings-shortcut-row">
-                <span className="min-w-0 flex-1 text-sm font-medium">{shortcut.name}</span>
+                <div className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{shortcut.name}</span>
+                  {shortcut.hint && (
+                    <span className="block text-xs text-secondary">{shortcut.hint}</span>
+                  )}
+                </div>
                 <span className="flex flex-wrap gap-1.5">
                   {hotkeys ? <HotkeyBadges hotkey={hotkeys[shortcut.key]} /> : null}
                 </span>
@@ -735,6 +763,18 @@ export function SettingsPage() {
             onChange={(value) => update("stripFillersEnabled", value)}
           />
           <Toggle
+            label="แปลงคำซ้ำเป็นไม้ยมก (ๆ)"
+            hint="เช่น “งั้น งั้น” → “งั้นๆ”, “ดี ดี นะ” → “ดีๆ นะ” (ข้ามคำเชื่อม/พูดติดอ่าง)"
+            checked={form.thaiMaiYamokEnabled}
+            onChange={(value) => update("thaiMaiYamokEnabled", value)}
+          />
+          <Toggle
+            label="ใส่เครื่องหมายคำถาม (?)"
+            hint="ปิดหากไม่ต้องการให้มี ? ท้ายประโยคคำถาม (คง ? ใน URL ไว้)"
+            checked={form.allowQuestionMark}
+            onChange={(value) => update("allowQuestionMark", value)}
+          />
+          <Toggle
             label="ปรับข้อความด้วย AI"
             hint="เกลาประโยค Dictate ให้เรียบร้อยหลังถอดเสียง"
             checked={!outputCloudDisabled && form.aiPolishEnabled}
@@ -746,6 +786,31 @@ export function SettingsPage() {
               จะข้ามขั้นตอนเกลาคำอัตโนมัติจนกว่าจะใส่ API Key
             </p>
           )}
+          <div className="mt-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <label className={FIELD_LABEL} htmlFor="settings-polish-custom-rules">
+                กฎเว้นบางคำ / บางประโยค (สำหรับ AI Polish)
+              </label>
+              <span className="text-xs tabular-nums text-secondary">
+                {Array.from(form.polishCustomRules).length}/1000
+              </span>
+            </div>
+            <textarea
+              id="settings-polish-custom-rules"
+              className="textarea textarea-bordered w-full rounded-lg border-base-300 bg-base-100 text-sm leading-relaxed"
+              rows={3}
+              maxLength={1000}
+              disabled={outputCloudDisabled}
+              value={form.polishCustomRules}
+              onChange={(event) => update("polishCustomRules", event.target.value)}
+              placeholder="เช่น ห้ามแก้ชื่อฟังก์ชัน/คำสั่ง CLI, คงคำลงท้าย ครับ/ค่ะ ตามที่พูด, ห้ามเกลาประโยคที่อยู่ในเครื่องหมายคำพูด"
+            />
+            {!outputCloudDisabled && !form.aiPolishEnabled && (
+              <p className="mt-1 text-xs text-secondary">
+                จะเริ่มใช้งานเมื่อเปิดปรับข้อความด้วย AI (หรือเปิดในโปรไฟล์แอป)
+              </p>
+            )}
+          </div>
           <label className={FIELD_LABEL} htmlFor="settings-chat-model">Chat model (ใช้กับ AI polish และ Translate)</label>
           {isOpenRouter ? (
             <ModelCombobox
@@ -869,6 +934,7 @@ export function SettingsPage() {
         <HotkeyModal
           modeName={editingShortcut.name}
           currentHotkey={hotkeys[editingShortcut.key]}
+          allowClear={Boolean(editingShortcut.optional)}
           onClose={() => setEditingShortcut(null)}
           onSave={(hotkey) => saveShortcut(editingShortcut.key, hotkey)}
         />

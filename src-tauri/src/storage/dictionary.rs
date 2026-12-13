@@ -5,11 +5,19 @@ use std::path::PathBuf;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+use crate::pipeline::fillers::normalize_thai_spacing;
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CorrectionRule {
     pub from: String,
     pub to: String,
+    #[serde(default = "default_true")]
+    pub space_between: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -28,6 +36,188 @@ fn dictionary_path() -> PathBuf {
 pub struct DictionaryStore {
     path: PathBuf,
     data: RwLock<DictionaryFile>,
+}
+
+fn is_ascii_alnum(ch: char) -> bool {
+    ch.is_ascii_alphanumeric()
+}
+
+struct CorrectionMatcher {
+    pattern_chars: Vec<char>,
+    pattern_lower: Vec<char>,
+    to: String,
+    space_between: bool,
+    is_ascii: bool,
+    explicit: bool,
+    order: usize,
+}
+
+fn build_matchers(rules: &[CorrectionRule]) -> Vec<CorrectionMatcher> {
+    let mut matchers = Vec::new();
+    let mut explicit_keys = HashSet::new();
+
+    let valid_rules: Vec<(usize, String, String, bool)> = rules
+        .iter()
+        .enumerate()
+        .filter_map(|(order, r)| {
+            let from = r.from.trim().to_string();
+            let to = r.to.trim().to_string();
+            if from.is_empty() || to.is_empty() {
+                None
+            } else {
+                Some((order, from, to, r.space_between))
+            }
+        })
+        .collect();
+
+    for (order, from, to, space_between) in &valid_rules {
+        let is_ascii = from.is_ascii();
+        let key = if is_ascii {
+            format!("a:{}", from.to_ascii_lowercase())
+        } else {
+            format!("u:{from}")
+        };
+        explicit_keys.insert(key);
+        let pattern_chars: Vec<char> = from.chars().collect();
+        let pattern_lower = if is_ascii {
+            pattern_chars.iter().map(|c| c.to_ascii_lowercase()).collect()
+        } else {
+            pattern_chars.clone()
+        };
+        matchers.push(CorrectionMatcher {
+            pattern_chars,
+            pattern_lower,
+            to: to.clone(),
+            space_between: *space_between,
+            is_ascii,
+            explicit: true,
+            order: *order,
+        });
+    }
+
+    for (order, from, to, space_between) in &valid_rules {
+        let normalized = normalize_thai_spacing(from);
+        if normalized.is_empty() || normalized == *from {
+            continue;
+        }
+        let is_ascii = normalized.is_ascii();
+        let key = if is_ascii {
+            format!("a:{}", normalized.to_ascii_lowercase())
+        } else {
+            format!("u:{normalized}")
+        };
+        if explicit_keys.contains(&key) {
+            continue;
+        }
+        explicit_keys.insert(key);
+        let pattern_chars: Vec<char> = normalized.chars().collect();
+        let pattern_lower = if is_ascii {
+            pattern_chars.iter().map(|c| c.to_ascii_lowercase()).collect()
+        } else {
+            pattern_chars.clone()
+        };
+        matchers.push(CorrectionMatcher {
+            pattern_chars,
+            pattern_lower,
+            to: to.clone(),
+            space_between: *space_between,
+            is_ascii,
+            explicit: false,
+            order: *order,
+        });
+    }
+
+    matchers.sort_by(|a, b| {
+        b.pattern_chars
+            .len()
+            .cmp(&a.pattern_chars.len())
+            .then_with(|| b.explicit.cmp(&a.explicit))
+            .then_with(|| a.order.cmp(&b.order))
+    });
+
+    matchers
+}
+
+fn matches_at(chars: &[char], start: usize, matcher: &CorrectionMatcher) -> bool {
+    let len = matcher.pattern_chars.len();
+    if start + len > chars.len() {
+        return false;
+    }
+    if matcher.is_ascii {
+        for j in 0..len {
+            if chars[start + j].to_ascii_lowercase() != matcher.pattern_lower[j] {
+                return false;
+            }
+        }
+        true
+    } else {
+        for j in 0..len {
+            if chars[start + j] != matcher.pattern_chars[j] {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+pub fn apply_corrections_to_text(text: &str, rules: &[CorrectionRule]) -> String {
+    let matchers = build_matchers(rules);
+    if matchers.is_empty() || text.is_empty() {
+        return text.to_string();
+    }
+
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut last_was_rule = false;
+    let mut last_space_between = false;
+    let mut last_rule_from_ends_ascii = false;
+    let mut i = 0;
+
+    while i < chars.len() {
+        let matched = matchers.iter().find(|m| matches_at(&chars, i, m));
+        if let Some(m) = matched {
+            let out_last = out.chars().last();
+            let to_first = m.to.chars().next();
+            let from_first = m.pattern_chars.first().copied();
+            let from_last = m.pattern_chars.last().copied();
+
+            if let (Some(ol), Some(tf)) = (out_last, to_first) {
+                if is_ascii_alnum(ol) && is_ascii_alnum(tf) {
+                    let should_space = if last_was_rule {
+                        last_space_between && m.space_between
+                    } else {
+                        m.space_between && !from_first.is_some_and(is_ascii_alnum)
+                    };
+                    if should_space {
+                        out.push(' ');
+                    }
+                }
+            }
+
+            out.push_str(&m.to);
+            last_was_rule = true;
+            last_space_between = m.space_between;
+            last_rule_from_ends_ascii = from_last.is_some_and(is_ascii_alnum);
+            i += m.pattern_chars.len();
+        } else {
+            let ch = chars[i];
+            if last_was_rule
+                && last_space_between
+                && !last_rule_from_ends_ascii
+                && out.chars().last().is_some_and(is_ascii_alnum)
+                && is_ascii_alnum(ch)
+            {
+                out.push(' ');
+            }
+            out.push(ch);
+            last_was_rule = false;
+            last_space_between = false;
+            last_rule_from_ends_ascii = false;
+            i += 1;
+        }
+    }
+
+    out
 }
 
 impl DictionaryStore {
@@ -84,6 +274,7 @@ impl DictionaryStore {
             .map(|r| CorrectionRule {
                 from: r.from.trim().to_string(),
                 to: r.to.trim().to_string(),
+                space_between: r.space_between,
             })
             .filter(|r| !r.from.is_empty() && !r.to.is_empty())
             .collect();
@@ -97,19 +288,7 @@ impl DictionaryStore {
 
     pub fn apply_corrections(&self, text: &str) -> String {
         let rules = self.data.read().corrections.clone();
-        rules.iter().fold(text.to_string(), |result, rule| {
-            if rule.from.is_empty() {
-                return result;
-            }
-            if rule.from.bytes().all(|b| b.is_ascii()) {
-                let pattern = regex::escape(&rule.from);
-                regex::Regex::new(&format!("(?i){pattern}"))
-                    .map(|re| re.replace_all(&result, rule.to.as_str()).into_owned())
-                    .unwrap_or(result)
-            } else {
-                result.replace(&rule.from, &rule.to)
-            }
-        })
+        apply_corrections_to_text(text, &rules)
     }
 
     pub fn dictionary_prompt(&self) -> String {
@@ -118,5 +297,60 @@ impl DictionaryStore {
             return String::new();
         }
         format!("คำศัพท์ที่มักพูดถึง เช่น {}", words.join(", "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(from: &str, to: &str, space_between: bool) -> CorrectionRule {
+        CorrectionRule {
+            from: from.to_string(),
+            to: to.to_string(),
+            space_between,
+        }
+    }
+
+    #[test]
+    fn longest_match_and_space_between() {
+        let rules = vec![
+            rule("คอร์ส", "Claude", true),
+            rule("โค้ด", "Code", true),
+            rule("คอร์สโค้ด", "Claude Code", true),
+        ];
+        assert_eq!(apply_corrections_to_text("คอร์สโค้ด", &rules), "Claude Code");
+
+        let pair = vec![rule("คอร์ส", "Claude", true), rule("โค้ด", "Code", true)];
+        assert_eq!(apply_corrections_to_text("ใช้คอร์สโค้ดวันนี้", &pair), "ใช้Claude Codeวันนี้");
+
+        let glued = vec![rule("โอเพ่น", "Open", false), rule("พุด", "Pood", false)];
+        assert_eq!(apply_corrections_to_text("โอเพ่นพุด", &glued), "OpenPood");
+    }
+
+    #[test]
+    fn mixed_literal_english_and_thai_spaced_alias() {
+        assert_eq!(
+            apply_corrections_to_text("คอร์สCode", &[rule("คอร์ส", "Claude", true)]),
+            "Claude Code"
+        );
+        assert_eq!(
+            apply_corrections_to_text("Claudeโค้ด", &[rule("โค้ด", "Code", true)]),
+            "Claude Code"
+        );
+        assert_eq!(
+            apply_corrections_to_text("decode", &[rule("code", "Code", true)]),
+            "deCode"
+        );
+        assert_eq!(
+            apply_corrections_to_text("คอร์สโค้ด", &[rule("คอร์ส โค้ด", "Claude Code", true)]),
+            "Claude Code"
+        );
+    }
+
+    #[test]
+    fn legacy_json_without_space_between_defaults_to_true() {
+        let parsed: CorrectionRule = serde_json::from_str(r#"{"from":"คอร์ส","to":"Claude"}"#).unwrap();
+        assert!(parsed.space_between);
     }
 }

@@ -38,6 +38,14 @@ fn default_true() -> bool {
     true
 }
 
+pub fn sanitize_polish_custom_rules(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    normalized
+        .chars()
+        .filter(|&c| !c.is_control() || c == '\n' || c == '\t')
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -52,8 +60,16 @@ pub struct AppSettings {
     pub max_duration_sec: u32,
     pub onboarding_completed: bool,
     pub strip_fillers_enabled: bool,
+    #[serde(default = "default_true")]
+    pub thai_mai_yamok_enabled: bool,
+    #[serde(default = "default_true")]
+    pub allow_question_mark: bool,
     pub ai_polish_enabled: bool,
+    #[serde(default)]
+    pub polish_custom_rules: String,
     pub chat_model: String,
+    #[serde(default)]
+    pub raw_dictate_hotkey: String,
     pub translate_hotkey: String,
     pub translate_target_lang: String,
     pub save_history: bool,
@@ -84,8 +100,16 @@ pub struct RendererSettings {
     pub max_duration_sec: u32,
     pub onboarding_completed: bool,
     pub strip_fillers_enabled: bool,
+    #[serde(default = "default_true")]
+    pub thai_mai_yamok_enabled: bool,
+    #[serde(default = "default_true")]
+    pub allow_question_mark: bool,
     pub ai_polish_enabled: bool,
+    #[serde(default)]
+    pub polish_custom_rules: String,
     pub chat_model: String,
+    #[serde(default)]
+    pub raw_dictate_hotkey: String,
     pub translate_hotkey: String,
     pub translate_target_lang: String,
     pub save_history: bool,
@@ -125,8 +149,16 @@ struct AppSettingsSansKey {
     max_duration_sec: u32,
     onboarding_completed: bool,
     strip_fillers_enabled: bool,
+    #[serde(default = "default_true")]
+    thai_mai_yamok_enabled: bool,
+    #[serde(default = "default_true")]
+    allow_question_mark: bool,
     ai_polish_enabled: bool,
+    #[serde(default)]
+    polish_custom_rules: String,
     chat_model: String,
+    #[serde(default)]
+    raw_dictate_hotkey: String,
     translate_hotkey: String,
     translate_target_lang: String,
     save_history: bool,
@@ -157,8 +189,12 @@ fn default_stored() -> StoredSettings {
             max_duration_sec: 120,
             onboarding_completed: false,
             strip_fillers_enabled: true,
+            thai_mai_yamok_enabled: true,
+            allow_question_mark: true,
             ai_polish_enabled: false,
+            polish_custom_rules: String::new(),
             chat_model: "google/gemini-2.5-flash-lite".into(),
+            raw_dictate_hotkey: String::new(),
             translate_hotkey: "Control+Alt+T".into(),
             translate_target_lang: "en".into(),
             save_history: true,
@@ -241,8 +277,12 @@ impl SettingsStore {
             max_duration_sec: duration,
             onboarding_completed: stored.rest.onboarding_completed,
             strip_fillers_enabled: stored.rest.strip_fillers_enabled,
+            thai_mai_yamok_enabled: stored.rest.thai_mai_yamok_enabled,
+            allow_question_mark: stored.rest.allow_question_mark,
             ai_polish_enabled: stored.rest.ai_polish_enabled,
+            polish_custom_rules: stored.rest.polish_custom_rules.clone(),
             chat_model: stored.rest.chat_model.clone(),
+            raw_dictate_hotkey: stored.rest.raw_dictate_hotkey.clone(),
             translate_hotkey: stored.rest.translate_hotkey.clone(),
             translate_target_lang: stored.rest.translate_target_lang.clone(),
             save_history: stored.rest.save_history,
@@ -274,8 +314,12 @@ impl SettingsStore {
             max_duration_sec: s.max_duration_sec,
             onboarding_completed: s.onboarding_completed,
             strip_fillers_enabled: s.strip_fillers_enabled,
+            thai_mai_yamok_enabled: s.thai_mai_yamok_enabled,
+            allow_question_mark: s.allow_question_mark,
             ai_polish_enabled: s.ai_polish_enabled,
+            polish_custom_rules: s.polish_custom_rules,
             chat_model: s.chat_model,
+            raw_dictate_hotkey: s.raw_dictate_hotkey,
             translate_hotkey: s.translate_hotkey,
             translate_target_lang: s.translate_target_lang,
             save_history: s.save_history,
@@ -291,7 +335,7 @@ impl SettingsStore {
         let obj = partial
             .as_object()
             .ok_or_else(|| "invalid settings payload".to_string())?;
-        let mut stored = self.stored.write();
+        let mut stored = self.stored.read().clone();
 
         if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
             let api_key: String = api_key
@@ -352,8 +396,24 @@ impl SettingsStore {
         }
         bool_field!("onboardingCompleted", onboarding_completed);
         bool_field!("stripFillersEnabled", strip_fillers_enabled);
+        bool_field!("thaiMaiYamokEnabled", thai_mai_yamok_enabled);
+        bool_field!("allowQuestionMark", allow_question_mark);
         bool_field!("aiPolishEnabled", ai_polish_enabled);
+        if let Some(value) = obj.get("polishCustomRules").and_then(|v| v.as_str()) {
+            let cleaned = sanitize_polish_custom_rules(value);
+            if cleaned.chars().count() > 1000 {
+                return Err("กฎพิเศษ AI Polish ต้องไม่เกิน 1,000 ตัวอักษร".into());
+            }
+            stored.rest.polish_custom_rules = cleaned;
+        }
         str_field!("chatModel", chat_model);
+        if let Some(value) = obj.get("rawDictateHotkey").and_then(|v| v.as_str()) {
+            let trimmed = value.trim();
+            if trimmed.len() > 64 {
+                return Err("ปุ่มลัดยาวเกินขีดจำกัด".into());
+            }
+            stored.rest.raw_dictate_hotkey = trimmed.to_string();
+        }
         str_field!("translateHotkey", translate_hotkey);
         str_field!("translateTargetLang", translate_target_lang);
         bool_field!("saveHistory", save_history);
@@ -383,7 +443,9 @@ impl SettingsStore {
         bool_field!("cloudApiEnabled", cloud_api_enabled);
 
         self.persist(&stored)?;
-        Ok(Self::to_app_settings(&stored))
+        let result = Self::to_app_settings(&stored);
+        *self.stored.write() = stored;
+        Ok(result)
     }
 }
 
@@ -416,8 +478,12 @@ impl From<AppSettings> for RendererSettings {
             max_duration_sec: s.max_duration_sec,
             onboarding_completed: s.onboarding_completed,
             strip_fillers_enabled: s.strip_fillers_enabled,
+            thai_mai_yamok_enabled: s.thai_mai_yamok_enabled,
+            allow_question_mark: s.allow_question_mark,
             ai_polish_enabled: s.ai_polish_enabled,
+            polish_custom_rules: s.polish_custom_rules,
             chat_model: s.chat_model,
+            raw_dictate_hotkey: s.raw_dictate_hotkey,
             translate_hotkey: s.translate_hotkey,
             translate_target_lang: s.translate_target_lang,
             save_history: s.save_history,
@@ -479,6 +545,10 @@ mod tests {
         assert_eq!(stored.rest.local_compute_device, super::ComputeDevice::Auto);
         assert_eq!(stored.rest.local_idle_unload_sec, 300);
         assert!(stored.rest.cloud_api_enabled);
+        assert!(stored.rest.thai_mai_yamok_enabled);
+        assert!(stored.rest.allow_question_mark);
+        assert_eq!(stored.rest.polish_custom_rules, "");
+        assert_eq!(stored.rest.raw_dictate_hotkey, "");
     }
 
     #[test]
@@ -503,6 +573,32 @@ mod tests {
         let reloaded: super::StoredSettings = serde_json::from_str(&raw).expect("parse config.json");
         assert!(!reloaded.rest.cloud_api_enabled);
         assert_eq!(reloaded.api_key_encrypted, "sealed-key-sentinel");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn polish_custom_rules_counts_unicode_chars_up_to_1000() {
+        let dir = std::env::temp_dir().join(format!("openpood_rules_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        let store = super::SettingsStore {
+            path,
+            stored: parking_lot::RwLock::new(default_stored()),
+        };
+
+        let valid_thai = "ก".repeat(1000);
+        let updated = store
+            .set(serde_json::json!({ "polishCustomRules": valid_thai }))
+            .expect("1000 Thai chars (3000 UTF-8 bytes) should be accepted");
+        assert_eq!(updated.polish_custom_rules.chars().count(), 1000);
+
+        let too_long = "ข".repeat(1001);
+        let err = store
+            .set(serde_json::json!({ "polishCustomRules": too_long, "model": "changed" }))
+            .expect_err("1001 Thai chars should be rejected");
+        assert!(err.contains("1,000"));
+        assert_ne!(store.get().model, "changed");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

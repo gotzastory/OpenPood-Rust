@@ -5,6 +5,7 @@ pub mod openrouter_models;
 pub mod openrouter_usage;
 pub mod polish;
 pub mod provider;
+pub mod text_cleanup;
 pub mod transcribe;
 pub mod translate;
 
@@ -14,7 +15,8 @@ use crate::storage::settings::{is_eleven_labs, SttEngine};
 use crate::AppState;
 
 use self::fillers::{normalize_thai_spacing, strip_fillers};
-use self::polish::polish_text;
+use self::polish::{polish_text, PolishPromptOptions};
+use self::text_cleanup::{apply_thai_mai_yamok, strip_question_marks};
 use self::translate::translate_text;
 use self::transcribe::transcribe_audio;
 
@@ -22,6 +24,8 @@ use self::transcribe::transcribe_audio;
 #[serde(rename_all = "lowercase")]
 pub enum RecordingMode {
     Dictate,
+    #[serde(rename = "dictate-raw")]
+    DictateRaw,
     Translate,
 }
 
@@ -97,6 +101,9 @@ pub async fn run_transcription(
     if settings.strip_fillers_enabled {
         text = strip_fillers(&text);
     }
+    if settings.thai_mai_yamok_enabled {
+        text = apply_thai_mai_yamok(&text);
+    }
     text = normalize_thai_spacing(&text);
 
     let app_ctx = services
@@ -127,14 +134,28 @@ pub async fn run_transcription(
                 services.http,
                 &text,
                 &settings,
-                app_ctx.category,
-                app_ctx.tone,
+                &PolishPromptOptions {
+                    category: app_ctx.category,
+                    tone: app_ctx.tone,
+                    thai_mai_yamok_enabled: settings.thai_mai_yamok_enabled,
+                    allow_question_mark: settings.allow_question_mark,
+                    polish_custom_rules: &settings.polish_custom_rules,
+                },
                 abort,
             )
             .await;
+            if settings.thai_mai_yamok_enabled {
+                text = apply_thai_mai_yamok(&text);
+            }
+            if !settings.allow_question_mark {
+                text = strip_question_marks(&text);
+            }
             text = dictionary.apply_corrections(&text);
         }
         CloudPostProcessAction::Skip => {
+            if !settings.allow_question_mark {
+                text = strip_question_marks(&text);
+            }
             text = dictionary.apply_corrections(&text);
         }
     }
@@ -206,6 +227,10 @@ fn decide_post_process(
         return CloudPostProcessAction::Translate;
     }
 
+    if mode == RecordingMode::DictateRaw {
+        return CloudPostProcessAction::Skip;
+    }
+
     let cloud_allowed = settings.stt_engine == SttEngine::Cloud || settings.cloud_api_enabled;
     if settings.ai_polish_enabled
         && !is_eleven_labs(settings)
@@ -258,8 +283,12 @@ mod tests {
             max_duration_sec: 120,
             onboarding_completed: true,
             strip_fillers_enabled: true,
+            thai_mai_yamok_enabled: true,
+            allow_question_mark: true,
             ai_polish_enabled: true,
+            polish_custom_rules: String::new(),
             chat_model: "google/gemini-3.5-flash-lite".to_string(),
+            raw_dictate_hotkey: String::new(),
             translate_hotkey: "Control+Alt+T".to_string(),
             translate_target_lang: "en".to_string(),
             save_history: true,
@@ -317,6 +346,15 @@ mod tests {
         assert_eq!(
             decide_post_process(RecordingMode::Translate, &s, true),
             CloudPostProcessAction::Translate
+        );
+    }
+
+    #[test]
+    fn dictate_raw_always_skips_polish_even_when_global_and_profile_enabled() {
+        let s = sample_settings(SttEngine::Cloud, true, "sk-test-key");
+        assert_eq!(
+            decide_post_process(RecordingMode::DictateRaw, &s, true),
+            CloudPostProcessAction::Skip
         );
     }
 }
