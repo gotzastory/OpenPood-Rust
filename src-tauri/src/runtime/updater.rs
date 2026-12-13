@@ -1,16 +1,37 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::menu::MenuItem;
+use tauri::{AppHandle, Emitter, Manager, Wry};
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
+use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app_state::{AppState, WidgetState};
+use crate::storage;
 
-const INITIAL_CHECK_DELAY: Duration = Duration::from_secs(15);
-const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const STARTUP_DELAY: Duration = Duration::from_secs(5);
+const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
+const SCHEDULER_TICK: Duration = Duration::from_secs(60);
+const TRIGGER_COOLDOWN: Duration = Duration::from_secs(20 * 60);
+const WAKE_GAP_THRESHOLD: Duration = Duration::from_secs(5 * 60);
+const ERROR_BACKOFF_SECS: &[u64] = &[60, 5 * 60, 15 * 60, 30 * 60];
 const STATUS_EVENT: &str = "updater:status";
+const MAIN_TRAY_ID: &str = "main-tray";
+const UPDATER_STATE_FILE: &str = "updater-state.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckReason {
+    Startup,
+    Periodic,
+    ErrorRetry,
+    TrayOpen,
+    Resume,
+    Manual,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,10 +63,44 @@ pub struct UpdateStatus {
     pub busy: bool,
 }
 
+#[derive(Debug, Clone)]
+struct ScheduleState {
+    startup_done: bool,
+    last_attempt_at: Option<Instant>,
+    last_success_at: Option<Instant>,
+    error_streak: u32,
+    last_tick_wall: SystemTime,
+}
+
+impl Default for ScheduleState {
+    fn default() -> Self {
+        Self {
+            startup_done: false,
+            last_attempt_at: None,
+            last_success_at: None,
+            error_streak: 0,
+            last_tick_wall: SystemTime::now(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdaterPersistedState {
+    #[serde(default)]
+    last_notified_version: Option<String>,
+}
+
 struct UpdaterInner {
     status: UpdateStatus,
     pending_update: Option<Update>,
     downloaded_bytes: Option<Vec<u8>>,
+    schedule: ScheduleState,
+    trigger_tx: Option<UnboundedSender<CheckReason>>,
+    tray_update_item: Option<MenuItem<Wry>>,
+    last_notified_version: Option<String>,
+    pending_notify: Option<String>,
+    last_tray_key: Option<(UpdatePhase, Option<String>, Option<u32>)>,
 }
 
 pub struct UpdaterManager {
@@ -56,6 +111,7 @@ pub struct UpdaterManager {
 
 impl UpdaterManager {
     pub fn new(current_version: String) -> Self {
+        let last_notified_version = load_last_notified_version_from(&updater_state_path());
         Self {
             inner: Mutex::new(UpdaterInner {
                 status: UpdateStatus {
@@ -69,8 +125,24 @@ impl UpdaterManager {
                 },
                 pending_update: None,
                 downloaded_bytes: None,
+                schedule: ScheduleState::default(),
+                trigger_tx: None,
+                tray_update_item: None,
+                last_notified_version,
+                pending_notify: None,
+                last_tray_key: None,
             }),
             op_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn set_tray_update_item(&self, item: MenuItem<Wry>) {
+        self.inner.lock().tray_update_item = Some(item);
+    }
+
+    pub fn trigger(&self, reason: CheckReason) {
+        if let Some(tx) = self.inner.lock().trigger_tx.clone() {
+            let _ = tx.send(reason);
         }
     }
 
@@ -84,23 +156,115 @@ impl UpdaterManager {
         next.busy = is_app_busy(app);
         self.inner.lock().status = next.clone();
         let _ = app.emit(STATUS_EVENT, &next);
+        self.sync_tray(app, &next);
         next
     }
 
-    pub fn start_background_checks(app: AppHandle) {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(INITIAL_CHECK_DELAY).await;
-            loop {
-                let phase = app.state::<UpdaterManager>().status(&app).phase;
-                if matches!(
-                    phase,
-                    UpdatePhase::Idle | UpdatePhase::Current | UpdatePhase::Error
-                ) && !is_app_busy(&app)
+    fn sync_tray(&self, app: &AppHandle, status: &UpdateStatus) {
+        let pct_bucket = if status.phase == UpdatePhase::Downloading {
+            Some(((status.percent.unwrap_or(0.0) / 10.0).floor() * 10.0).clamp(0.0, 100.0) as u32)
+        } else {
+            None
+        };
+        let key = (status.phase, status.version.clone(), pct_bucket);
+        let item = {
+            let mut inner = self.inner.lock();
+            if inner.last_tray_key.as_ref() == Some(&key) {
+                return;
+            }
+            inner.last_tray_key = Some(key);
+            inner.tray_update_item.clone()
+        };
+
+        let (tooltip, menu_label) = tray_labels(status);
+        if let Some(tray) = app.tray_by_id(MAIN_TRAY_ID) {
+            let _ = tray.set_tooltip(Some(&tooltip));
+        }
+        if let Some(menu_item) = item {
+            let _ = menu_item.set_text(&menu_label);
+        }
+    }
+
+    fn maybe_notify_available(&self, app: &AppHandle, version: &str) {
+        let should_send = {
+            let mut inner = self.inner.lock();
+            if inner.last_notified_version.as_deref() == Some(version) {
+                inner.pending_notify = None;
+                return;
+            }
+            if is_app_busy(app) {
+                inner.pending_notify = Some(version.to_string());
+                return;
+            }
+            true
+        };
+        if should_send {
+            self.send_and_record_notification(app, version);
+        }
+    }
+
+    pub fn flush_pending_notification(&self, app: &AppHandle) {
+        let version = {
+            let mut inner = self.inner.lock();
+            if inner.status.phase != UpdatePhase::Available {
+                inner.pending_notify = None;
+                return;
+            }
+            let Some(v) = inner.pending_notify.clone() else {
+                return;
+            };
+            if inner.last_notified_version.as_deref() == Some(v.as_str()) {
+                inner.pending_notify = None;
+                return;
+            }
+            if is_app_busy(app) {
+                return;
+            }
+            v
+        };
+        self.send_and_record_notification(app, &version);
+    }
+
+    fn send_and_record_notification(&self, app: &AppHandle, version: &str) {
+        match show_update_notification(app, version) {
+            Ok(()) => {
                 {
-                    let manager = app.state::<UpdaterManager>();
-                    let _ = manager.check_for_updates(&app).await;
+                    let mut inner = self.inner.lock();
+                    inner.last_notified_version = Some(version.to_string());
+                    inner.pending_notify = None;
                 }
-                tokio::time::sleep(PERIODIC_CHECK_INTERVAL).await;
+                let _ = save_last_notified_version_to(&updater_state_path(), version);
+            }
+            Err(_) => {
+                self.inner.lock().pending_notify = Some(version.to_string());
+            }
+        }
+    }
+
+    pub fn start_background_checks(app: AppHandle) {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<CheckReason>();
+        app.state::<UpdaterManager>().inner.lock().trigger_tx = Some(tx);
+
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(STARTUP_DELAY).await;
+            run_if_due(&app, CheckReason::Startup).await;
+
+            let mut tick = tokio::time::interval(SCHEDULER_TICK);
+            tick.tick().await;
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        if woke_from_sleep(&app) {
+                            run_if_due(&app, CheckReason::Resume).await;
+                        }
+                        run_if_due(&app, CheckReason::ErrorRetry).await;
+                        run_if_due(&app, CheckReason::Periodic).await;
+                        app.state::<UpdaterManager>().flush_pending_notification(&app);
+                    }
+                    Some(reason) = rx.recv() => {
+                        run_if_due(&app, reason).await;
+                    }
+                }
             }
         });
     }
@@ -109,7 +273,25 @@ impl UpdaterManager {
         let Ok(_guard) = self.op_lock.try_lock() else {
             return self.status(app);
         };
-        let current_version = self.inner.lock().status.current_version.clone();
+        let current_version = {
+            let mut inner = self.inner.lock();
+            if matches!(
+                inner.status.phase,
+                UpdatePhase::Checking
+                    | UpdatePhase::Downloading
+                    | UpdatePhase::Downloaded
+                    | UpdatePhase::Installing
+                    | UpdatePhase::Disabled
+            ) {
+                let mut s = inner.status.clone();
+                s.busy = is_app_busy(app);
+                return s;
+            }
+            inner.schedule.startup_done = true;
+            inner.schedule.last_attempt_at = Some(Instant::now());
+            inner.status.current_version.clone()
+        };
+
         self.set_and_emit(
             app,
             UpdateStatus {
@@ -126,6 +308,12 @@ impl UpdaterManager {
         let updater = match app.updater() {
             Ok(u) => u,
             Err(err) => {
+                self.inner.lock().schedule.error_streak = self
+                    .inner
+                    .lock()
+                    .schedule
+                    .error_streak
+                    .saturating_add(1);
                 return self.set_and_emit(
                     app,
                     UpdateStatus {
@@ -152,25 +340,32 @@ impl UpdaterManager {
                     let mut inner = self.inner.lock();
                     inner.pending_update = Some(update);
                     inner.downloaded_bytes = None;
+                    inner.schedule.last_success_at = Some(Instant::now());
+                    inner.schedule.error_streak = 0;
                 }
-                self.set_and_emit(
+                let next = self.set_and_emit(
                     app,
                     UpdateStatus {
                         phase: UpdatePhase::Available,
                         current_version,
-                        version: Some(version),
+                        version: Some(version.clone()),
                         release_notes,
                         percent: None,
                         error: None,
                         busy: false,
                     },
-                )
+                );
+                self.maybe_notify_available(app, &version);
+                next
             }
             Ok(None) => {
                 {
                     let mut inner = self.inner.lock();
                     inner.pending_update = None;
                     inner.downloaded_bytes = None;
+                    inner.pending_notify = None;
+                    inner.schedule.last_success_at = Some(Instant::now());
+                    inner.schedule.error_streak = 0;
                 }
                 self.set_and_emit(
                     app,
@@ -185,18 +380,24 @@ impl UpdaterManager {
                     },
                 )
             }
-            Err(err) => self.set_and_emit(
-                app,
-                UpdateStatus {
-                    phase: UpdatePhase::Error,
-                    current_version,
-                    version: None,
-                    release_notes: None,
-                    percent: None,
-                    error: Some(format_updater_error(&err.to_string())),
-                    busy: false,
-                },
-            ),
+            Err(err) => {
+                {
+                    let mut inner = self.inner.lock();
+                    inner.schedule.error_streak = inner.schedule.error_streak.saturating_add(1);
+                }
+                self.set_and_emit(
+                    app,
+                    UpdateStatus {
+                        phase: UpdatePhase::Error,
+                        current_version,
+                        version: None,
+                        release_notes: None,
+                        percent: None,
+                        error: Some(format_updater_error(&err.to_string())),
+                        busy: false,
+                    },
+                )
+            }
         }
     }
 
@@ -256,8 +457,10 @@ impl UpdaterManager {
                             error: None,
                             busy: is_app_busy(&app_for_progress),
                         };
-                        app_for_progress.state::<UpdaterManager>().inner.lock().status = next.clone();
+                        let manager = app_for_progress.state::<UpdaterManager>();
+                        manager.inner.lock().status = next.clone();
                         let _ = app_for_progress.emit(STATUS_EVENT, &next);
+                        manager.sync_tray(&app_for_progress, &next);
                     }
                 },
                 || {},
@@ -351,6 +554,142 @@ impl UpdaterManager {
     }
 }
 
+async fn run_if_due(app: &AppHandle, reason: CheckReason) {
+    let manager = app.state::<UpdaterManager>();
+    let due = {
+        let inner = manager.inner.lock();
+        should_check(
+            &inner.schedule,
+            inner.status.phase,
+            inner.status.version.is_some(),
+            reason,
+            Instant::now(),
+        )
+    };
+    if due {
+        let _ = manager.check_for_updates(app).await;
+    }
+}
+
+fn woke_from_sleep(app: &AppHandle) -> bool {
+    let now_wall = SystemTime::now();
+    let manager = app.state::<UpdaterManager>();
+    let mut inner = manager.inner.lock();
+    let prev = inner.schedule.last_tick_wall;
+    inner.schedule.last_tick_wall = now_wall;
+    is_wake_gap(prev, now_wall)
+}
+
+fn error_backoff(streak: u32) -> Duration {
+    let idx = (streak.saturating_sub(1) as usize).min(ERROR_BACKOFF_SECS.len() - 1);
+    Duration::from_secs(ERROR_BACKOFF_SECS[idx])
+}
+
+fn should_check(
+    s: &ScheduleState,
+    phase: UpdatePhase,
+    has_target_version: bool,
+    reason: CheckReason,
+    now: Instant,
+) -> bool {
+    if matches!(
+        phase,
+        UpdatePhase::Checking
+            | UpdatePhase::Downloading
+            | UpdatePhase::Downloaded
+            | UpdatePhase::Installing
+            | UpdatePhase::Disabled
+    ) {
+        return false;
+    }
+
+    match reason {
+        CheckReason::Manual => true,
+        CheckReason::Startup => phase == UpdatePhase::Idle && !s.startup_done,
+        CheckReason::Periodic => {
+            matches!(phase, UpdatePhase::Idle | UpdatePhase::Current)
+                && s.last_success_at
+                    .is_none_or(|t| now.saturating_duration_since(t) >= PERIODIC_CHECK_INTERVAL)
+        }
+        CheckReason::ErrorRetry => {
+            phase == UpdatePhase::Error
+                && !has_target_version
+                && s.last_attempt_at
+                    .is_none_or(|t| now.saturating_duration_since(t) >= error_backoff(s.error_streak))
+        }
+        CheckReason::TrayOpen | CheckReason::Resume => {
+            matches!(phase, UpdatePhase::Idle | UpdatePhase::Current | UpdatePhase::Error)
+                && s.last_attempt_at
+                    .is_none_or(|t| now.saturating_duration_since(t) >= TRIGGER_COOLDOWN)
+        }
+    }
+}
+
+fn is_wake_gap(prev_wall: SystemTime, now_wall: SystemTime) -> bool {
+    now_wall
+        .duration_since(prev_wall)
+        .is_ok_and(|d| d > SCHEDULER_TICK + WAKE_GAP_THRESHOLD)
+}
+
+fn tray_labels(status: &UpdateStatus) -> (String, String) {
+    let v = status.version.as_deref().unwrap_or("");
+    match status.phase {
+        UpdatePhase::Available => (
+            format!("OpenPood · มีอัปเดต v{v}"),
+            format!("● อัปเดตเป็น v{v}"),
+        ),
+        UpdatePhase::Error if status.version.is_some() => (
+            format!("OpenPood · มีอัปเดต v{v}"),
+            format!("● อัปเดตเป็น v{v}"),
+        ),
+        UpdatePhase::Downloading => {
+            let pct =
+                ((status.percent.unwrap_or(0.0) / 10.0).floor() * 10.0).clamp(0.0, 100.0) as u32;
+            (
+                format!("OpenPood · กำลังดาวน์โหลด v{v} ({pct}%)"),
+                format!("กำลังดาวน์โหลด v{v}…"),
+            )
+        }
+        UpdatePhase::Downloaded => (
+            format!("OpenPood · พร้อมติดตั้ง v{v}"),
+            format!("● ติดตั้ง v{v} และเปิดใหม่"),
+        ),
+        _ => ("OpenPood".into(), "อัปเดตเวอร์ชัน".into()),
+    }
+}
+
+fn show_update_notification(app: &AppHandle, version: &str) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title("มี OpenPood เวอร์ชันใหม่")
+        .body(format!(
+            "เวอร์ชัน {version} พร้อมแล้ว คลิกไอคอน Tray เพื่อเปิดหน้าอัปเดต"
+        ))
+        .show()
+        .map_err(|e| e.to_string())
+}
+
+fn updater_state_path() -> PathBuf {
+    storage::store_directory().join(UPDATER_STATE_FILE)
+}
+
+fn load_last_notified_version_from(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: UpdaterPersistedState = serde_json::from_str(&raw).ok()?;
+    parsed.last_notified_version.filter(|v| !v.trim().is_empty())
+}
+
+fn save_last_notified_version_to(path: &Path, version: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let state = UpdaterPersistedState {
+        last_notified_version: Some(version.to_string()),
+    };
+    let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
 fn is_app_busy(app: &AppHandle) -> bool {
     let Some(state) = app.try_state::<AppState>() else {
         return false;
@@ -420,5 +759,193 @@ mod tests {
         assert!(format_updater_error("invalid pubkey").contains("pubkey"));
         assert!(format_updater_error("HTTP 404 Not Found").contains("latest.json"));
         assert!(format_updater_error("signature verification failed").contains("ลายเซ็น"));
+    }
+
+    #[test]
+    fn error_backoff_follows_1m_5m_15m_30m_cap() {
+        assert_eq!(error_backoff(0), Duration::from_secs(60));
+        assert_eq!(error_backoff(1), Duration::from_secs(60));
+        assert_eq!(error_backoff(2), Duration::from_secs(5 * 60));
+        assert_eq!(error_backoff(3), Duration::from_secs(15 * 60));
+        assert_eq!(error_backoff(4), Duration::from_secs(30 * 60));
+        assert_eq!(error_backoff(10), Duration::from_secs(30 * 60));
+    }
+
+    #[test]
+    fn should_check_enforces_schedule_and_preserves_downloaded_state() {
+        let base = Instant::now();
+        let mut s = ScheduleState::default();
+
+        // Startup runs once in Idle
+        assert!(should_check(&s, UpdatePhase::Idle, false, CheckReason::Startup, base));
+        s.startup_done = true;
+        assert!(!should_check(&s, UpdatePhase::Idle, false, CheckReason::Startup, base));
+
+        // Periodic checks after 2h from last_success_at
+        s.last_success_at = Some(base);
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Current,
+            false,
+            CheckReason::Periodic,
+            base + Duration::from_secs(2 * 60 * 60 - 1)
+        ));
+        assert!(should_check(
+            &s,
+            UpdatePhase::Current,
+            false,
+            CheckReason::Periodic,
+            base + Duration::from_secs(2 * 60 * 60)
+        ));
+
+        // ErrorRetry uses backoff when no target version, skips when target version exists (download error)
+        s.last_attempt_at = Some(base);
+        s.error_streak = 2; // 5m
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Error,
+            false,
+            CheckReason::ErrorRetry,
+            base + Duration::from_secs(4 * 60)
+        ));
+        assert!(should_check(
+            &s,
+            UpdatePhase::Error,
+            false,
+            CheckReason::ErrorRetry,
+            base + Duration::from_secs(5 * 60)
+        ));
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Error,
+            true,
+            CheckReason::ErrorRetry,
+            base + Duration::from_secs(60 * 60)
+        ));
+
+        // TrayOpen and Resume respect 20m cooldown
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Current,
+            false,
+            CheckReason::TrayOpen,
+            base + Duration::from_secs(19 * 60)
+        ));
+        assert!(should_check(
+            &s,
+            UpdatePhase::Current,
+            false,
+            CheckReason::TrayOpen,
+            base + Duration::from_secs(20 * 60)
+        ));
+        assert!(should_check(
+            &s,
+            UpdatePhase::Current,
+            false,
+            CheckReason::Resume,
+            base + Duration::from_secs(20 * 60)
+        ));
+
+        // Available suppresses auto-checks, allows Manual
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Available,
+            true,
+            CheckReason::Periodic,
+            base + Duration::from_secs(3 * 60 * 60)
+        ));
+        assert!(!should_check(
+            &s,
+            UpdatePhase::Available,
+            true,
+            CheckReason::TrayOpen,
+            base + Duration::from_secs(3 * 60 * 60)
+        ));
+        assert!(should_check(
+            &s,
+            UpdatePhase::Available,
+            true,
+            CheckReason::Manual,
+            base
+        ));
+
+        // Downloaded blocks ALL reasons including Manual (F6)
+        for reason in [
+            CheckReason::Startup,
+            CheckReason::Periodic,
+            CheckReason::ErrorRetry,
+            CheckReason::TrayOpen,
+            CheckReason::Resume,
+            CheckReason::Manual,
+        ] {
+            assert!(!should_check(
+                &s,
+                UpdatePhase::Downloaded,
+                true,
+                reason,
+                base + Duration::from_secs(24 * 60 * 60)
+            ));
+        }
+    }
+
+    #[test]
+    fn is_wake_gap_detects_sleep_over_threshold() {
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!is_wake_gap(t0, t0 + Duration::from_secs(60)));
+        assert!(!is_wake_gap(t0, t0 + Duration::from_secs(360)));
+        assert!(is_wake_gap(t0, t0 + Duration::from_secs(361)));
+    }
+
+    #[test]
+    fn tray_labels_match_phases_and_10_percent_steps() {
+        let mut status = UpdateStatus {
+            phase: UpdatePhase::Available,
+            current_version: "0.2.2".into(),
+            version: Some("0.2.3".into()),
+            release_notes: None,
+            percent: None,
+            error: None,
+            busy: false,
+        };
+        let (tip, menu) = tray_labels(&status);
+        assert_eq!(tip, "OpenPood · มีอัปเดต v0.2.3");
+        assert_eq!(menu, "● อัปเดตเป็น v0.2.3");
+
+        status.phase = UpdatePhase::Downloading;
+        status.percent = Some(37.0);
+        let (tip, menu) = tray_labels(&status);
+        assert_eq!(tip, "OpenPood · กำลังดาวน์โหลด v0.2.3 (30%)");
+        assert_eq!(menu, "กำลังดาวน์โหลด v0.2.3…");
+
+        status.phase = UpdatePhase::Downloaded;
+        let (tip, menu) = tray_labels(&status);
+        assert_eq!(tip, "OpenPood · พร้อมติดตั้ง v0.2.3");
+        assert_eq!(menu, "● ติดตั้ง v0.2.3 และเปิดใหม่");
+
+        status.phase = UpdatePhase::Current;
+        status.version = None;
+        let (tip, menu) = tray_labels(&status);
+        assert_eq!(tip, "OpenPood");
+        assert_eq!(menu, "อัปเดตเวอร์ชัน");
+    }
+
+    #[test]
+    fn updater_state_persists_and_handles_missing_or_corrupt_files() {
+        let dir = std::env::temp_dir().join(format!("openpood-updater-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("updater-state.json");
+
+        assert_eq!(load_last_notified_version_from(&path), None);
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "{not valid json").unwrap();
+        assert_eq!(load_last_notified_version_from(&path), None);
+
+        save_last_notified_version_to(&path, "0.2.3").unwrap();
+        assert_eq!(
+            load_last_notified_version_from(&path),
+            Some("0.2.3".to_string())
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

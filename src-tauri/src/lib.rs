@@ -38,6 +38,9 @@ pub fn run() {
         )
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             let handle = app.clone();
+            handle
+                .state::<runtime::updater::UpdaterManager>()
+                .trigger(runtime::updater::CheckReason::TrayOpen);
             tauri::async_runtime::spawn(async move {
                 let _ = runtime::window::open_or_focus_main(&handle, "/").await;
             });
@@ -73,6 +76,8 @@ pub fn run() {
         let open_item = MenuItem::with_id(app, "open_dashboard", "เปิดแอป", true, None::<&str>)?;
         let settings_item = MenuItem::with_id(app, "open_settings", "ตั้งค่า", true, None::<&str>)?;
         let update_item = MenuItem::with_id(app, "open_update", "อัปเดตเวอร์ชัน", true, None::<&str>)?;
+        app.state::<runtime::updater::UpdaterManager>()
+            .set_tray_update_item(update_item.clone());
         let separator = PredefinedMenuItem::separator(app)?;
         let quit_item = MenuItem::with_id(app, "quit", "ออกจากโปรแกรม", true, None::<&str>)?;
         let tray_menu = Menu::with_items(
@@ -80,7 +85,7 @@ pub fn run() {
             &[&open_item, &settings_item, &update_item, &separator, &quit_item],
         )?;
 
-        let mut tray_builder = TrayIconBuilder::new()
+        let mut tray_builder = TrayIconBuilder::with_id("main-tray")
             .menu(&tray_menu)
             .tooltip("OpenPood")
             .show_menu_on_left_click(false);
@@ -89,12 +94,15 @@ pub fn run() {
         }
         let _tray = tray_builder
             .on_menu_event(|app, event| {
-                let route = match event.id.as_ref() {
-                    "open_dashboard" => "/",
-                    "open_settings" | "open_update" => "/settings",
+                let (route, reason) = match event.id.as_ref() {
+                    "open_dashboard" => ("/", runtime::updater::CheckReason::TrayOpen),
+                    "open_settings" => ("/settings", runtime::updater::CheckReason::TrayOpen),
+                    "open_update" => ("/settings", runtime::updater::CheckReason::Manual),
                     "quit" => return app.exit(0),
                     _ => return,
                 };
+                app.state::<runtime::updater::UpdaterManager>()
+                    .trigger(reason);
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = runtime::window::open_or_focus_main(&app, route).await;
@@ -112,6 +120,8 @@ pub fn run() {
                         return;
                     }
                     let app = tray.app_handle().clone();
+                    app.state::<runtime::updater::UpdaterManager>()
+                        .trigger(runtime::updater::CheckReason::TrayOpen);
                     tauri::async_runtime::spawn(async move {
                         let _ = runtime::window::open_or_focus_main(&app, "/").await;
                     });
