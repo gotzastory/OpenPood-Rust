@@ -129,6 +129,7 @@ export interface OpenRouterCatalog {
   sttModels: OpenRouterModelItem[];
   multimodalAudioModels: OpenRouterModelItem[];
   chatModels: OpenRouterModelItem[];
+  sttPromptSupport?: Record<string, boolean>;
   fetchedAt?: number;
   cached?: boolean;
 }
