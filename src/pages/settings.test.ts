@@ -6,7 +6,12 @@ import {
   isOpenRouterMultimodalAudioModel,
   mergeModelOptions,
 } from "../lib/transcriptionModels";
-import { isSettingsDirty, saveErrorMessage, type SettingsForm } from "./settings";
+import {
+  isSettingsDirty,
+  saveErrorMessage,
+  shouldShowApiBaseUrl,
+  type SettingsForm,
+} from "./settings";
 
 describe("saveErrorMessage", () => {
   it("keeps a Thai validation message from the main process", () => {
@@ -95,6 +100,14 @@ describe("OpenRouter model catalogs", () => {
     expect(isOpenRouterMultimodalAudioModel("thinkingmachines/inkling", liveCatalog)).toBe(true);
     expect(isOpenRouterMultimodalAudioModel("xiaomi/mimo-v2.6-flash", liveCatalog)).toBe(true);
     expect(isOpenRouterMultimodalAudioModel("microsoft/mai-transcribe-2.5", liveCatalog)).toBe(false);
+  });
+
+  it("hides API Base URL for preset providers and shows it only for custom", () => {
+    expect(shouldShowApiBaseUrl("openrouter")).toBe(false);
+    expect(shouldShowApiBaseUrl("openai")).toBe(false);
+    expect(shouldShowApiBaseUrl("gemini")).toBe(false);
+    expect(shouldShowApiBaseUrl("elevenlabs")).toBe(false);
+    expect(shouldShowApiBaseUrl("custom")).toBe(true);
   });
 
   it("merges live OpenRouter models without duplicating presets", () => {
