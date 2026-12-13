@@ -147,6 +147,7 @@ pub fn run() {
             commands::history::list_history,
             commands::history::history_stats,
             commands::history::clear_history,
+            commands::history::delete_history_entry,
             commands::usage::get_usage,
             commands::dictionary::list_dictionary,
             commands::dictionary::set_dictionary,

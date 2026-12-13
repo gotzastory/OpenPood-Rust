@@ -62,8 +62,61 @@ fn bounded(mut entries: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     kept
 }
 
-fn word_count(text: &str) -> u32 {
-    text.split_whitespace().count() as u32
+fn is_thai_char(ch: char) -> bool {
+    matches!(ch, '\u{0E00}'..='\u{0E7F}')
+}
+
+fn is_thai_combining_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0E31}'
+            | '\u{0E34}'..='\u{0E3A}'
+            | '\u{0E47}'..='\u{0E4E}'
+    )
+}
+
+/// Counts words across both whitespace-delimited scripts (English/numbers) and
+/// unspaced Thai runs so Thai dictation WPM isn't collapsed to 1 word per sentence.
+/// shortcut: heuristic Thai word estimator (~4.5 base chars/word), upgrade to `icu_segmenter` if exact dictionary word boundaries are ever required.
+pub(crate) fn count_words(text: &str) -> u32 {
+    let mut total: u32 = 0;
+    let mut thai_base_chars: usize = 0;
+    let mut in_non_thai_word = false;
+
+    let flush_thai = |base_chars: &mut usize, count: &mut u32| {
+        if *base_chars > 0 {
+            let estimated = ((*base_chars as f64) / 4.5).ceil().max(1.0) as u32;
+            *count += estimated;
+            *base_chars = 0;
+        }
+    };
+
+    for ch in text.chars() {
+        if is_thai_char(ch) {
+            if in_non_thai_word {
+                total += 1;
+                in_non_thai_word = false;
+            }
+            if !is_thai_combining_mark(ch) && ch != '\u{0E3F}' && ch != '\u{0E46}' {
+                thai_base_chars += 1;
+            }
+        } else if ch.is_alphanumeric() {
+            flush_thai(&mut thai_base_chars, &mut total);
+            in_non_thai_word = true;
+        } else {
+            flush_thai(&mut thai_base_chars, &mut total);
+            if in_non_thai_word {
+                total += 1;
+                in_non_thai_word = false;
+            }
+        }
+    }
+
+    flush_thai(&mut thai_base_chars, &mut total);
+    if in_non_thai_word {
+        total += 1;
+    }
+    total
 }
 
 pub struct HistoryStore {
@@ -75,7 +128,10 @@ pub struct HistoryStore {
 impl HistoryStore {
     pub fn load() -> Self {
         let _ = super::ensure_store_dir();
-        let path = history_path();
+        Self::load_from_path(history_path())
+    }
+
+    pub(crate) fn load_from_path(path: PathBuf) -> Self {
         let (entries, unreadable) = Self::read_file(&path);
         Self {
             path,
@@ -131,12 +187,37 @@ impl HistoryStore {
     }
 
     pub fn clear(&self) -> Result<Vec<HistoryEntry>, String> {
-        {
-            let mut entries = self.entries.lock();
-            entries.clear();
-            self.persist(&entries).map_err(|_| "ล้างประวัติไม่สำเร็จ".to_string())?;
+        let mut entries = self.entries.lock();
+        let prev_unreadable = {
+            let mut flag = self.unreadable.lock();
+            let prev = *flag;
+            *flag = false;
+            prev
+        };
+        let empty: Vec<HistoryEntry> = Vec::new();
+        if self.persist(&empty).is_err() {
+            *self.unreadable.lock() = prev_unreadable;
+            return Err("ล้างประวัติไม่สำเร็จ".to_string());
         }
+        entries.clear();
         Ok(vec![])
+    }
+
+    pub fn delete(&self, id: &str) -> Result<Vec<HistoryEntry>, String> {
+        let trimmed = id.trim();
+        let mut entries = self.entries.lock();
+        if trimmed.is_empty() {
+            return Ok(entries.clone());
+        }
+        let mut next = entries.clone();
+        let before = next.len();
+        next.retain(|entry| entry.id != trimmed);
+        if next.len() != before {
+            self.persist(&next)
+                .map_err(|_| "ลบรายการไม่สำเร็จ".to_string())?;
+            *entries = next;
+        }
+        Ok(entries.clone())
     }
 
     pub fn add(&self, text: String, duration_ms: u64, model: &str) -> Result<HistoryEntry, HistoryEncryptionUnavailable> {
@@ -149,7 +230,7 @@ impl HistoryStore {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0),
             duration_ms,
-            word_count: word_count(&text),
+            word_count: count_words(&text),
         };
         let mut entries = self.entries.lock();
         entries.insert(0, entry.clone());
@@ -160,6 +241,7 @@ impl HistoryStore {
 
     pub fn stats(&self) -> HistoryStats {
         let entries = self.entries.lock();
+        let unreadable = *self.unreadable.lock();
         let total_words: u32 = entries.iter().map(|e| e.word_count).sum();
         let total_ms: u64 = entries.iter().map(|e| e.duration_ms).sum();
         let total_minutes = total_ms as f64 / 60_000.0;
@@ -173,6 +255,7 @@ impl HistoryStore {
             total_words,
             total_minutes: (total_minutes * 10.0).round() / 10.0,
             wpm,
+            unreadable,
         }
     }
 }
@@ -184,4 +267,79 @@ pub struct HistoryStats {
     pub total_words: u32,
     pub total_minutes: f64,
     pub wpm: u32,
+    #[serde(default)]
+    pub unreadable: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{count_words, HistoryStore};
+
+    fn unique_temp_history_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "openpood-history-{tag}-{}-{}.json",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ))
+    }
+
+    #[test]
+    fn counts_thai_english_and_mixed_words_accurately() {
+        assert_eq!(count_words(""), 0);
+        assert_eq!(count_words("   ...  "), 0);
+        assert_eq!(count_words("hello world 123"), 3);
+        assert!(count_words("สวัสดีครับวันนี้สบายดีไหม") >= 4);
+        assert_eq!(count_words("สวัสดีครับ"), 2);
+        assert!(count_words("เดี๋ยวพรุ่งนี้เราจะเดโมตัว OpenPood เวอร์ชันใหม่") >= 6);
+    }
+
+    #[test]
+    fn flags_corrupt_history_unreadable_and_recovers_on_clear() {
+        let path = unique_temp_history_path("corrupt");
+        std::fs::write(&path, b"{not-valid-json").expect("write corrupt file");
+
+        let store = HistoryStore::load_from_path(path.clone());
+        assert!(store.list().is_empty());
+        assert!(store.stats().unreadable);
+
+        let cleared = store.clear().expect("clear corrupt history");
+        assert!(cleared.is_empty());
+        assert!(!store.stats().unreadable);
+
+        let added = store
+            .add("สวัสดีครับวันนี้สบายดีไหม".into(), 3000, "test-model")
+            .expect("add after recovery");
+        assert!(added.word_count >= 4);
+        assert_eq!(store.list().len(), 1);
+
+        let reloaded = HistoryStore::load_from_path(path.clone());
+        assert!(!reloaded.stats().unreadable);
+        assert_eq!(reloaded.list().len(), 1);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn deletes_single_entry_and_persists_remaining() {
+        let path = unique_temp_history_path("delete");
+        let store = HistoryStore::load_from_path(path.clone());
+
+        let first = store
+            .add("รายการแรก".into(), 1000, "model-a")
+            .expect("add first");
+        let second = store
+            .add("รายการที่สอง".into(), 2000, "model-b")
+            .expect("add second");
+        assert_eq!(store.list().len(), 2);
+
+        let remaining = store.delete(&first.id).expect("delete first");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, second.id);
+
+        let reloaded = HistoryStore::load_from_path(path.clone());
+        assert_eq!(reloaded.list().len(), 1);
+        assert_eq!(reloaded.list()[0].id, second.id);
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

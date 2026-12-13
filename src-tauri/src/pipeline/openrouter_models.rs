@@ -210,6 +210,59 @@ pub(crate) fn parse_openrouter_catalog(
     }
 }
 
+pub(crate) fn merge_catalog_refresh(
+    stt_json: Option<&Value>,
+    all_json: Option<&Value>,
+    prior_cache: Option<&OpenRouterCatalog>,
+) -> OpenRouterCatalog {
+    let parsed_stt = stt_json.map(|v| parse_openrouter_catalog(v, &Value::Null));
+    let (stt_models, stt_prompt_support) = match parsed_stt {
+        Some(fresh) => (fresh.stt_models, fresh.stt_prompt_support),
+        None => match prior_cache {
+            Some(cached) => (cached.stt_models.clone(), cached.stt_prompt_support.clone()),
+            None => (Vec::new(), BTreeMap::new()),
+        },
+    };
+
+    let stt_ids: HashSet<String> = stt_models
+        .iter()
+        .map(|m| m.id.to_ascii_lowercase())
+        .collect();
+
+    let (multimodal_audio_models, chat_models) = match all_json {
+        Some(fresh_all) => {
+            let parsed_all = parse_openrouter_catalog(&Value::Null, fresh_all);
+            let multimodal = parsed_all
+                .multimodal_audio_models
+                .into_iter()
+                .filter(|m| !stt_ids.contains(&m.id.to_ascii_lowercase()))
+                .collect();
+            (multimodal, parsed_all.chat_models)
+        }
+        None => match prior_cache {
+            Some(cached) => {
+                let multimodal = cached
+                    .multimodal_audio_models
+                    .iter()
+                    .filter(|m| !stt_ids.contains(&m.id.to_ascii_lowercase()))
+                    .cloned()
+                    .collect();
+                (multimodal, cached.chat_models.clone())
+            }
+            None => (Vec::new(), Vec::new()),
+        },
+    };
+
+    OpenRouterCatalog {
+        stt_models,
+        multimodal_audio_models,
+        chat_models,
+        stt_prompt_support,
+        fetched_at: None,
+        cached: None,
+    }
+}
+
 pub(crate) fn resolve_offline_fallback(
     cached: Option<OpenRouterCatalog>,
     err: String,
@@ -249,21 +302,24 @@ pub async fn fetch_openrouter_catalog(http: &Client) -> Result<OpenRouterCatalog
         ),
     );
 
-    let parsed = match (stt_res, all_res) {
-        (Ok(stt_json), Ok(all_json)) => Some(parse_openrouter_catalog(&stt_json, &all_json)),
-        (Ok(stt_json), Err(_)) => Some(parse_openrouter_catalog(&stt_json, &Value::Null)),
-        (Err(_), Ok(all_json)) => Some(parse_openrouter_catalog(&Value::Null, &all_json)),
+    let mut catalog = match (stt_res, all_res) {
+        (Ok(stt_json), Ok(all_json)) => parse_openrouter_catalog(&stt_json, &all_json),
+        (Ok(stt_json), Err(_)) => {
+            let prior = get_cached_openrouter_catalog();
+            merge_catalog_refresh(Some(&stt_json), None, prior.as_ref())
+        }
+        (Err(_), Ok(all_json)) => {
+            let prior = get_cached_openrouter_catalog();
+            merge_catalog_refresh(None, Some(&all_json), prior.as_ref())
+        }
         (Err(err), Err(_)) => {
             return resolve_offline_fallback(get_cached_openrouter_catalog(), err.to_string());
         }
     };
 
-    if let Some(mut catalog) = parsed {
-        catalog.fetched_at = Some(unix_ms_now());
-        set_cached_openrouter_catalog(&catalog);
-        return Ok(catalog);
-    }
-    Err("ดึงรายการโมเดลจาก OpenRouter ไม่สำเร็จ".into())
+    catalog.fetched_at = Some(unix_ms_now());
+    set_cached_openrouter_catalog(&catalog);
+    Ok(catalog)
 }
 
 /// Generates a valid 0.5-second 16kHz mono 16-bit PCM WAV buffer for live STT probing.
@@ -444,8 +500,8 @@ pub async fn test_cloud_connection(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_silent_wav_16k_mono, load_catalog_from_path, parse_openrouter_catalog,
-        resolve_offline_fallback, save_catalog_to_path,
+        build_silent_wav_16k_mono, load_catalog_from_path, merge_catalog_refresh,
+        parse_openrouter_catalog, resolve_offline_fallback, save_catalog_to_path,
     };
     use serde_json::json;
 
@@ -559,5 +615,115 @@ mod tests {
 
         let no_cache = resolve_offline_fallback(None, "offline".into());
         assert!(no_cache.is_err());
+    }
+
+    #[test]
+    fn preserves_cached_general_models_when_all_endpoint_fails_on_partial_refresh() {
+        let prior = parse_openrouter_catalog(
+            &json!({
+                "data": [{ "id": "microsoft/mai-transcribe-2.5", "name": "MAI 2.5" }]
+            }),
+            &json!({
+                "data": [
+                    {
+                        "id": "xiaomi/mimo-v2.6-flash",
+                        "name": "MiMo v2.6 Flash",
+                        "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                    },
+                    {
+                        "id": "cohere/transcribe-2",
+                        "name": "Cohere Transcribe 2",
+                        "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                    },
+                    {
+                        "id": "deepseek/deepseek-v3.2",
+                        "name": "DeepSeek V3.2",
+                        "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] }
+                    }
+                ]
+            }),
+        );
+
+        let fresh_stt = json!({
+            "data": [
+                {
+                    "id": "cohere/transcribe-2",
+                    "name": "Cohere Transcribe 2",
+                    "supported_parameters": ["language", "prompt"]
+                }
+            ]
+        });
+
+        let merged = merge_catalog_refresh(Some(&fresh_stt), None, Some(&prior));
+        assert_eq!(merged.stt_models.len(), 1);
+        assert_eq!(merged.stt_models[0].id, "cohere/transcribe-2");
+        assert_eq!(merged.stt_prompt_support.get("cohere/transcribe-2"), Some(&true));
+        // Cached multimodal models preserved, and newly-dedicated STT model deduplicated out.
+        let multimodal_ids: Vec<&str> = merged
+            .multimodal_audio_models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(multimodal_ids, vec!["xiaomi/mimo-v2.6-flash"]);
+        assert_eq!(merged.chat_models.len(), 3);
+    }
+
+    #[test]
+    fn preserves_cached_stt_models_when_transcription_endpoint_fails_on_partial_refresh() {
+        let prior = parse_openrouter_catalog(
+            &json!({
+                "data": [
+                    {
+                        "id": "microsoft/mai-transcribe-2.5",
+                        "name": "MAI 2.5",
+                        "supported_parameters": ["language"]
+                    }
+                ]
+            }),
+            &json!({
+                "data": [
+                    {
+                        "id": "google/gemini-2.5-flash-lite",
+                        "name": "Gemini 2.5 Flash Lite",
+                        "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                    }
+                ]
+            }),
+        );
+
+        let fresh_all = json!({
+            "data": [
+                {
+                    "id": "microsoft/mai-transcribe-2.5",
+                    "name": "MAI 2.5",
+                    "architecture": { "input_modalities": ["audio"], "output_modalities": ["text"] }
+                },
+                {
+                    "id": "thinkingmachines/inkling",
+                    "name": "Inkling",
+                    "architecture": { "input_modalities": ["text", "audio"], "output_modalities": ["text"] }
+                },
+                {
+                    "id": "openai/gpt-5-nano",
+                    "name": "GPT-5 Nano",
+                    "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] }
+                }
+            ]
+        });
+
+        let merged = merge_catalog_refresh(None, Some(&fresh_all), Some(&prior));
+        assert_eq!(merged.stt_models.len(), 1);
+        assert_eq!(merged.stt_models[0].id, "microsoft/mai-transcribe-2.5");
+        assert_eq!(
+            merged.stt_prompt_support.get("microsoft/mai-transcribe-2.5"),
+            Some(&false)
+        );
+        let multimodal_ids: Vec<&str> = merged
+            .multimodal_audio_models
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(multimodal_ids, vec!["thinkingmachines/inkling"]);
+        assert_eq!(merged.chat_models.len(), 3);
     }
 }

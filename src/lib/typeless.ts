@@ -83,6 +83,8 @@ export const typeless = {
   historyStats: (): Promise<HistoryStats> => invoke("history_stats"),
   getUsage: (): Promise<UsageResult | null> => invoke("get_usage"),
   clearHistory: (): Promise<HistoryEntry[]> => invoke("clear_history"),
+  deleteHistoryEntry: (id: string): Promise<HistoryEntry[]> =>
+    invoke("delete_history_entry", { id }),
   listDictionary: (): Promise<string[]> => invoke("list_dictionary"),
   setDictionary: (words: string[]): Promise<string[]> =>
     invoke("set_dictionary", { words }),

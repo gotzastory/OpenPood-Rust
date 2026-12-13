@@ -3,15 +3,32 @@ import { Icon } from "../components/Icon";
 import { icons } from "../lib/icons";
 import type { HistoryEntry } from "../types";
 import { BTN, EMPTY_STATE } from "../lib/uiClasses";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { StatusToast } from "../components/StatusToast";
 import { HistoryEntryCard } from "../components/HistoryEntryCard";
-import { RUNTIME } from '../lib/runtimeConfig';
+import { RUNTIME } from "../lib/runtimeConfig";
 import { groupByDay } from "../lib/historyGroups";
 import { filterHistory, pageWindow } from "../lib/historyFilter";
 import { keycapLabel } from "../lib/hotkey";
 
+type ConfirmAction =
+  | { kind: "clear" }
+  | { kind: "delete"; entry: HistoryEntry };
+
+export function canClearHistory(entries: HistoryEntry[] | null, unreadable: boolean): boolean {
+  return unreadable || (entries !== null && entries.length > 0);
+}
+
+export function deleteConfirmDescription(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "รายการนี้จะถูกลบออกจากประวัติ และกู้คืนไม่ได้";
+  const preview = trimmed.length > 80 ? `${trimmed.slice(0, 80)}…` : trimmed;
+  return `ข้อความ “${preview}” จะถูกลบออกจากประวัติ และกู้คืนไม่ได้`;
+}
+
 export function HistoryPage() {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
+  const [historyUnreadable, setHistoryUnreadable] = useState(false);
   const [status, setStatus] = useState("");
   const [loadError, setLoadError] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -21,16 +38,27 @@ export function HistoryPage() {
   const [hotkey, setHotkey] = useState("");
   const [saveHistory, setSaveHistory] = useState(true);
   const [query, setQuery] = useState("");
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const confirmRef = useRef<HTMLDialogElement>(null);
   const filtered = useMemo(() => filterHistory(entries ?? [], query), [entries, query]);
   const { pageCount, currentPage, start, end } = pageWindow(filtered.length, page, RUNTIME.historyPageSize);
   const visibleEntries = filtered.slice(start, end);
   const searching = query.trim() !== "";
 
-  // Ctrl+F focuses the search box (Figma keycap hint), like a browser find.
+  const showStatus = (text: string) => {
+    setStatus(text);
+    if (statusTimer.current !== null) window.clearTimeout(statusTimer.current);
+    statusTimer.current = window.setTimeout(() => {
+      setStatus("");
+      statusTimer.current = null;
+    }, 2500);
+  };
+
+  // Ctrl+F focuses the search box (Figma keycap hint), except while a modal is open.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (confirmAction !== null) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
         if (!searchRef.current) return;
         event.preventDefault();
@@ -40,17 +68,7 @@ export function HistoryPage() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  // Toasts dismiss themselves so they never linger over the page.
-  useEffect(() => {
-    if (!status) return;
-    if (statusTimer.current !== null) window.clearTimeout(statusTimer.current);
-    statusTimer.current = window.setTimeout(() => {
-      setStatus("");
-      statusTimer.current = null;
-    }, 2500);
-  }, [status]);
+  }, [confirmAction]);
 
   useEffect(() => {
     let active = true;
@@ -59,9 +77,13 @@ export function HistoryPage() {
     const loadHistory = async () => {
       const sequence = ++loadSequence;
       try {
-        const nextEntries = await window.typeless.listHistory();
+        const [nextEntries, nextStats] = await Promise.all([
+          window.typeless.listHistory(),
+          window.typeless.historyStats().catch(() => null),
+        ]);
         if (!active || sequence !== loadSequence) return;
         setEntries(nextEntries);
+        setHistoryUnreadable(Boolean(nextStats?.unreadable));
         setLoadError(false);
       } catch (err) {
         console.error(err);
@@ -93,14 +115,36 @@ export function HistoryPage() {
   }, []);
 
   const clearHistory = async () => {
-    confirmRef.current?.close();
+    setConfirmBusy(true);
     try {
       setEntries(await window.typeless.clearHistory());
+      setHistoryUnreadable(false);
       setPage(0);
-      setStatus("ล้างประวัติแล้ว");
+      setQuery("");
+      setConfirmAction(null);
+      showStatus("ล้างประวัติแล้ว");
     } catch (err) {
       console.error(err);
-      setStatus("ล้างประวัติไม่สำเร็จ กรุณาลองอีกครั้ง");
+      setConfirmAction(null);
+      showStatus("ล้างประวัติไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const deleteEntry = async (entry: HistoryEntry) => {
+    setConfirmBusy(true);
+    try {
+      setEntries(await window.typeless.deleteHistoryEntry(entry.id));
+      if (copiedId === entry.id) setCopiedId(null);
+      setConfirmAction(null);
+      showStatus("ลบรายการแล้ว");
+    } catch (err) {
+      console.error(err);
+      setConfirmAction(null);
+      showStatus("ลบรายการไม่สำเร็จ กรุณาลองอีกครั้ง");
+    } finally {
+      setConfirmBusy(false);
     }
   };
 
@@ -108,7 +152,7 @@ export function HistoryPage() {
     try {
       await navigator.clipboard.writeText(entry.text);
       setCopiedId(entry.id);
-      setStatus("คัดลอกข้อความแล้ว");
+      showStatus("คัดลอกข้อความแล้ว");
       if (copyResetTimer.current !== null) {
         window.clearTimeout(copyResetTimer.current);
       }
@@ -118,9 +162,25 @@ export function HistoryPage() {
       }, 1200);
     } catch (err) {
       console.error(err);
-      setStatus("คัดลอกไม่สำเร็จ กรุณาลองอีกครั้ง");
+      showStatus("คัดลอกไม่สำเร็จ กรุณาลองอีกครั้ง");
     }
   };
+
+  const confirmProps = confirmAction?.kind === "delete"
+    ? {
+        title: "ลบรายการนี้?",
+        description: deleteConfirmDescription(confirmAction.entry.text),
+        confirmLabel: "ลบรายการ",
+        onConfirm: () => void deleteEntry(confirmAction.entry),
+      }
+    : {
+        title: historyUnreadable ? "ล้างไฟล์ประวัติที่เสียหาย?" : "ล้างประวัติทั้งหมด?",
+        description: historyUnreadable
+          ? "ไฟล์ประวัติเดิมอ่านไม่ได้ การล้างจะลบไฟล์ที่เสียหายทิ้งเพื่อให้บันทึกประวัติใหม่ได้ตามปกติ"
+          : `ข้อความที่ถอดเสียงไว้ทั้ง ${entries?.length ?? 0} รายการจะถูกลบออกจากเครื่องนี้ และกู้คืนไม่ได้`,
+        confirmLabel: historyUnreadable ? "ล้างไฟล์ประวัติ" : "ลบทั้งหมด",
+        onConfirm: () => void clearHistory(),
+      };
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -135,8 +195,8 @@ export function HistoryPage() {
         <button
           type="button"
           className={`${BTN} history-clear-btn shrink-0`}
-          disabled={!entries?.length}
-          onClick={() => confirmRef.current?.showModal()}
+          disabled={!canClearHistory(entries, historyUnreadable)}
+          onClick={() => setConfirmAction({ kind: "clear" })}
         >
           <Icon svg={icons.trash} />
           <span>ล้างประวัติ</span>
@@ -149,35 +209,35 @@ export function HistoryPage() {
         </div>
       )}
 
-      <dialog ref={confirmRef} className="modal" aria-labelledby="clear-history-title">
-        <div className="modal-box w-[min(400px,calc(100vw-2rem))] p-6">
-          <div className="flex items-start gap-4">
-            <span
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-error/15 text-error [&_svg]:h-5 [&_svg]:w-5"
-              aria-hidden="true"
-            >
-              <Icon svg={icons.trash} />
-            </span>
-            <div className="min-w-0">
-              <h3 id="clear-history-title" className="text-base font-semibold">ล้างประวัติทั้งหมด?</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-secondary">
-                ข้อความที่ถอดเสียงไว้ทั้ง {entries?.length ?? 0} รายการจะถูกลบออกจากเครื่องนี้ และกู้คืนไม่ได้
-              </p>
-            </div>
-          </div>
-          <form method="dialog" className="modal-action mt-6">
-            {/* Cancel takes focus so a stray Enter never wipes history. */}
-            <button type="submit" className={BTN} autoFocus>ยกเลิก</button>
-            <button type="button" className={`${BTN} btn-error`} onClick={() => void clearHistory()}>
-              <Icon svg={icons.trash} />
-              <span>ลบทั้งหมด</span>
-            </button>
-          </form>
+      {!loadError && historyUnreadable && (
+        <div role="alert" className="alert alert-error alert-soft mb-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            อ่านไฟล์ประวัติที่เข้ารหัสไว้ไม่ได้ (ไฟล์อาจเสียหายหรือย้ายมาจากเครื่องอื่น) จึงยังไม่สามารถบันทึกประวัติใหม่ได้
+          </span>
+          <button
+            type="button"
+            className={`${BTN} btn-error btn-sm shrink-0`}
+            onClick={() => setConfirmAction({ kind: "clear" })}
+          >
+            <Icon svg={icons.trash} />
+            <span>ล้างไฟล์ประวัติที่เสียหาย</span>
+          </button>
         </div>
-        <form method="dialog" className="modal-backdrop">
-          <button type="submit" aria-label="ปิด" tabIndex={-1} />
-        </form>
-      </dialog>
+      )}
+
+      <ConfirmModal
+        open={confirmAction !== null}
+        title={confirmProps.title}
+        description={confirmProps.description}
+        confirmLabel={confirmProps.confirmLabel}
+        cancelLabel="ยกเลิก"
+        tone="danger"
+        busy={confirmBusy}
+        onConfirm={confirmProps.onConfirm}
+        onCancel={() => {
+          if (!confirmBusy) setConfirmAction(null);
+        }}
+      />
 
       <StatusToast text={status} kind={status.includes("ไม่สำเร็จ") ? "error" : "success"} align="center" />
 
@@ -236,10 +296,10 @@ export function HistoryPage() {
           <p className="max-w-md leading-relaxed text-secondary">
             {hotkey ? (
               <>
-                กด <kbd className="kbd kbd-sm">{hotkey.split("+").map(keycapLabel).join("+")}</kbd> ค้างไว้แล้วพูด
+                กด <kbd className="kbd kbd-sm">{hotkey.split("+").map(keycapLabel).join("+")}</kbd> เพื่อเริ่มพูด กดอีกครั้งเพื่อจบ
               </>
             ) : (
-              "กดปุ่มลัดค้างไว้แล้วพูด"
+              "กดปุ่มลัดเพื่อเริ่มพูด กดอีกครั้งเพื่อจบ"
             )}{" "}
             ข้อความที่ถอดเสียงจะแสดงที่นี่
           </p>
@@ -272,6 +332,7 @@ export function HistoryPage() {
                     dayLabel={group.label}
                     copied={copiedId === entry.id}
                     onCopy={() => void copyEntry(entry)}
+                    onDelete={() => setConfirmAction({ kind: "delete", entry })}
                   />
                 ))}
               </ul>

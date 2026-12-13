@@ -19,3 +19,13 @@ pub fn clear_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, St
     state.emit_history_updated();
     Ok(cleared)
 }
+
+#[tauri::command]
+pub fn delete_history_entry(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<HistoryEntry>, String> {
+    let remaining = state.history.delete(&id)?;
+    state.emit_history_updated();
+    Ok(remaining)
+}
