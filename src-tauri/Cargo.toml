@@ -1,6 +1,6 @@
 [package]
 name = "openpood"
-version = "0.2.2"
+version = "0.2.3"
 description = "Voice dictation for Windows"
 authors = ["Gotzastory"]
 edition = "2021"
