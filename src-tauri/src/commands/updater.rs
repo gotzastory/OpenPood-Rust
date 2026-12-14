@@ -1,6 +1,6 @@
 use tauri::{AppHandle, State};
 
-use crate::runtime::updater::{UpdateStatus, UpdaterManager};
+use crate::runtime::updater::{UpdateStatus, UpdaterManager, WhatsNew};
 
 #[tauri::command]
 pub fn get_update_status(
@@ -32,4 +32,22 @@ pub async fn install_update(
     updater: State<'_, UpdaterManager>,
 ) -> Result<UpdateStatus, String> {
     Ok(updater.install_update(&app).await)
+}
+
+#[tauri::command]
+pub fn get_whats_new(updater: State<'_, UpdaterManager>) -> Option<WhatsNew> {
+    updater.whats_new()
+}
+
+#[tauri::command]
+pub fn ack_whats_new(
+    version: String,
+    updater: State<'_, UpdaterManager>,
+) -> Result<(), String> {
+    let trimmed = version.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return Err("เลขเวอร์ชันไม่ถูกต้อง".into());
+    }
+    updater.ack_whats_new(trimmed);
+    Ok(())
 }

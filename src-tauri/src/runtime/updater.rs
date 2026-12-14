@@ -84,11 +84,26 @@ impl Default for ScheduleState {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 struct UpdaterPersistedState {
-    #[serde(default)]
     last_notified_version: Option<String>,
+    last_seen_version: Option<String>,
+    open_after_update_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Launch {
+    Fresh,
+    Same,
+    Upgraded,
+    Downgraded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhatsNew {
+    pub version: String,
 }
 
 struct UpdaterInner {
@@ -98,7 +113,9 @@ struct UpdaterInner {
     schedule: ScheduleState,
     trigger_tx: Option<UnboundedSender<CheckReason>>,
     tray_update_item: Option<MenuItem<Wry>>,
-    last_notified_version: Option<String>,
+    persisted: UpdaterPersistedState,
+    whats_new: Option<String>,
+    state_path: PathBuf,
     pending_notify: Option<String>,
     last_tray_key: Option<(UpdatePhase, Option<String>, Option<u32>)>,
 }
@@ -110,8 +127,33 @@ pub struct UpdaterManager {
 }
 
 impl UpdaterManager {
-    pub fn new(current_version: String) -> Self {
-        let last_notified_version = load_last_notified_version_from(&updater_state_path());
+    pub fn new(current_version: String, onboarding_completed: bool) -> Self {
+        Self::new_with_path(current_version, onboarding_completed, updater_state_path())
+    }
+
+    fn new_with_path(
+        current_version: String,
+        onboarding_completed: bool,
+        state_path: PathBuf,
+    ) -> Self {
+        let mut persisted = load_state_from(&state_path);
+        let mut whats_new = None;
+        match classify_launch(
+            persisted.last_seen_version.as_deref(),
+            &current_version,
+            onboarding_completed,
+        ) {
+            Launch::Fresh | Launch::Downgraded => {
+                persisted.last_seen_version = Some(current_version.clone());
+                if let Err(err) = persist_state_to(&state_path, &persisted) {
+                    eprintln!("[updater] persist updater-state failed: {err}");
+                }
+            }
+            Launch::Upgraded => {
+                whats_new = Some(current_version.clone());
+            }
+            Launch::Same => {}
+        }
         Self {
             inner: Mutex::new(UpdaterInner {
                 status: UpdateStatus {
@@ -128,12 +170,45 @@ impl UpdaterManager {
                 schedule: ScheduleState::default(),
                 trigger_tx: None,
                 tray_update_item: None,
-                last_notified_version,
+                persisted,
+                whats_new,
+                state_path,
                 pending_notify: None,
                 last_tray_key: None,
             }),
             op_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub fn whats_new(&self) -> Option<WhatsNew> {
+        self.inner
+            .lock()
+            .whats_new
+            .as_ref()
+            .map(|v| WhatsNew { version: v.clone() })
+    }
+
+    pub fn ack_whats_new(&self, version: &str) {
+        let mut inner = self.inner.lock();
+        if inner.whats_new.as_deref() != Some(version) {
+            return;
+        }
+        inner.whats_new = None;
+        inner.persisted.last_seen_version = Some(version.to_string());
+        if let Err(err) = persist_state_to(&inner.state_path, &inner.persisted) {
+            eprintln!("[updater] ack_whats_new persist failed: {err}");
+        }
+    }
+
+    pub fn take_open_after_update(&self, current: &str) -> bool {
+        let mut inner = self.inner.lock();
+        let Some(marker) = inner.persisted.open_after_update_version.take() else {
+            return false;
+        };
+        if let Err(err) = persist_state_to(&inner.state_path, &inner.persisted) {
+            eprintln!("[updater] clear open_after_update_version failed: {err}");
+        }
+        marker == current
     }
 
     pub fn set_tray_update_item(&self, item: MenuItem<Wry>) {
@@ -188,7 +263,7 @@ impl UpdaterManager {
     fn maybe_notify_available(&self, app: &AppHandle, version: &str) {
         let should_send = {
             let mut inner = self.inner.lock();
-            if inner.last_notified_version.as_deref() == Some(version) {
+            if inner.persisted.last_notified_version.as_deref() == Some(version) {
                 inner.pending_notify = None;
                 return;
             }
@@ -213,7 +288,7 @@ impl UpdaterManager {
             let Some(v) = inner.pending_notify.clone() else {
                 return;
             };
-            if inner.last_notified_version.as_deref() == Some(v.as_str()) {
+            if inner.persisted.last_notified_version.as_deref() == Some(v.as_str()) {
                 inner.pending_notify = None;
                 return;
             }
@@ -228,12 +303,10 @@ impl UpdaterManager {
     fn send_and_record_notification(&self, app: &AppHandle, version: &str) {
         match show_update_notification(app, version) {
             Ok(()) => {
-                {
-                    let mut inner = self.inner.lock();
-                    inner.last_notified_version = Some(version.to_string());
-                    inner.pending_notify = None;
-                }
-                if let Err(err) = save_last_notified_version_to(&updater_state_path(), version) {
+                let mut inner = self.inner.lock();
+                inner.persisted.last_notified_version = Some(version.to_string());
+                inner.pending_notify = None;
+                if let Err(err) = persist_state_to(&inner.state_path, &inner.persisted) {
                     eprintln!("[updater] save last_notified_version failed: {err}");
                 }
             }
@@ -536,6 +609,14 @@ impl UpdaterManager {
             },
         );
 
+        if let Some(target_version) = version.as_ref() {
+            let mut inner = self.inner.lock();
+            inner.persisted.open_after_update_version = Some(target_version.clone());
+            if let Err(err) = persist_state_to(&inner.state_path, &inner.persisted) {
+                eprintln!("[updater] persist open_after_update_version failed: {err}");
+            }
+        }
+
         match update.install(&bytes) {
             Ok(()) => installing,
             Err(err) => self.set_and_emit(
@@ -669,25 +750,73 @@ fn show_update_notification(app: &AppHandle, version: &str) -> Result<(), String
         .map_err(|e| e.to_string())
 }
 
+fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
+    let mut parts = stripped.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+fn classify_launch(
+    last_seen: Option<&str>,
+    current: &str,
+    onboarding_completed: bool,
+) -> Launch {
+    if !onboarding_completed {
+        return Launch::Fresh;
+    }
+    let Some(prev) = last_seen else {
+        return Launch::Upgraded;
+    };
+    if prev == current {
+        return Launch::Same;
+    }
+    match (parse_semver(prev), parse_semver(current)) {
+        (Some(p), Some(c)) => match c.cmp(&p) {
+            std::cmp::Ordering::Equal => Launch::Same,
+            std::cmp::Ordering::Greater => Launch::Upgraded,
+            std::cmp::Ordering::Less => Launch::Downgraded,
+        },
+        _ => Launch::Upgraded,
+    }
+}
+
 fn updater_state_path() -> PathBuf {
     storage::store_directory().join(UPDATER_STATE_FILE)
 }
 
-fn load_last_notified_version_from(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let parsed: UpdaterPersistedState = serde_json::from_str(&raw).ok()?;
-    parsed.last_notified_version.filter(|v| !v.trim().is_empty())
+fn load_state_from(path: &Path) -> UpdaterPersistedState {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return UpdaterPersistedState::default();
+        }
+        Err(err) => {
+            eprintln!("[updater] read updater-state failed: {err}");
+            return UpdaterPersistedState::default();
+        }
+    };
+    match serde_json::from_str::<UpdaterPersistedState>(&raw) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            eprintln!("[updater] parse updater-state failed: {err}");
+            UpdaterPersistedState::default()
+        }
+    }
 }
 
-fn save_last_notified_version_to(path: &Path, version: &str) -> Result<(), String> {
+fn persist_state_to(path: &Path, state: &UpdaterPersistedState) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let state = UpdaterPersistedState {
-        last_notified_version: Some(version.to_string()),
-    };
-    let json = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    storage::write_atomic(path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn is_app_busy(app: &AppHandle) -> bool {
@@ -934,17 +1063,95 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("openpood-updater-test-{}", uuid::Uuid::new_v4()));
         let path = dir.join("updater-state.json");
 
-        assert_eq!(load_last_notified_version_from(&path), None);
+        assert_eq!(load_state_from(&path), UpdaterPersistedState::default());
 
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(&path, "{not valid json").unwrap();
-        assert_eq!(load_last_notified_version_from(&path), None);
+        assert_eq!(load_state_from(&path), UpdaterPersistedState::default());
 
-        save_last_notified_version_to(&path, "0.2.3").unwrap();
-        assert_eq!(
-            load_last_notified_version_from(&path),
-            Some("0.2.3".to_string())
-        );
+        let legacy = r#"{"lastNotifiedVersion":"0.2.3"}"#;
+        std::fs::write(&path, legacy).unwrap();
+        let parsed = load_state_from(&path);
+        assert_eq!(parsed.last_notified_version.as_deref(), Some("0.2.3"));
+        assert_eq!(parsed.last_seen_version, None);
+        assert_eq!(parsed.open_after_update_version, None);
+
+        let state = UpdaterPersistedState {
+            last_notified_version: Some("0.2.4".to_string()),
+            last_seen_version: Some("0.2.3".to_string()),
+            open_after_update_version: None,
+        };
+        persist_state_to(&path, &state).unwrap();
+        assert_eq!(load_state_from(&path), state);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classify_launch_matches_table() {
+        assert_eq!(classify_launch(None, "0.2.4", false), Launch::Fresh);
+        assert_eq!(classify_launch(None, "0.2.4", true), Launch::Upgraded);
+        assert_eq!(classify_launch(Some("0.2.4"), "0.2.4", true), Launch::Same);
+        assert_eq!(classify_launch(Some("0.2.3"), "0.2.4", true), Launch::Upgraded);
+        assert_eq!(classify_launch(Some("0.3.0"), "0.2.4", true), Launch::Downgraded);
+        assert_eq!(classify_launch(Some("garbage"), "0.2.4", true), Launch::Upgraded);
+        assert_eq!(classify_launch(Some("0.2.3"), "0.2.4", false), Launch::Fresh);
+    }
+
+    #[test]
+    fn whats_new_lifecycle_and_regression_f4() {
+        let dir = std::env::temp_dir().join(format!("openpood-wn-test-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("updater-state.json");
+
+        // AC-W1-8: Fresh install stamps lastSeenVersion immediately.
+        let fresh = UpdaterManager::new_with_path("0.2.4".into(), false, path.clone());
+        assert_eq!(fresh.whats_new(), None);
+        assert_eq!(load_state_from(&path).last_seen_version.as_deref(), Some("0.2.4"));
+
+        // Upgrade from 0.2.3 -> 0.2.4
+        persist_state_to(
+            &path,
+            &UpdaterPersistedState {
+                last_notified_version: None,
+                last_seen_version: Some("0.2.3".into()),
+                open_after_update_version: Some("0.2.4".into()),
+            },
+        )
+        .unwrap();
+        let mgr = UpdaterManager::new_with_path("0.2.4".into(), true, path.clone());
+        assert_eq!(mgr.whats_new(), Some(WhatsNew { version: "0.2.4".into() }));
+
+        // AC-W1-6: take_open_after_update returns true once, then false; mismatch clears and returns false.
+        assert!(mgr.take_open_after_update("0.2.4"));
+        assert!(!mgr.take_open_after_update("0.2.4"));
+        assert_eq!(load_state_from(&path).open_after_update_version, None);
+
+        {
+            let mut inner = mgr.inner.lock();
+            inner.persisted.open_after_update_version = Some("0.2.3".into());
+            persist_state_to(&inner.state_path, &inner.persisted).unwrap();
+        }
+        assert!(!mgr.take_open_after_update("0.2.4"));
+        assert_eq!(load_state_from(&path).open_after_update_version, None);
+
+        // AC-W1-5: ack with wrong version does not change state; ack with right version is idempotent.
+        mgr.ack_whats_new("0.2.3");
+        assert_eq!(mgr.whats_new(), Some(WhatsNew { version: "0.2.4".into() }));
+        mgr.ack_whats_new("0.2.4");
+        assert_eq!(mgr.whats_new(), None);
+        mgr.ack_whats_new("0.2.4");
+        assert_eq!(mgr.whats_new(), None);
+        assert_eq!(load_state_from(&path).last_seen_version.as_deref(), Some("0.2.4"));
+
+        // AC-W1-3: F4 regression — updating lastNotifiedVersion preserves lastSeenVersion.
+        {
+            let mut inner = mgr.inner.lock();
+            inner.persisted.last_notified_version = Some("0.2.5".into());
+            persist_state_to(&inner.state_path, &inner.persisted).unwrap();
+        }
+        let reloaded = load_state_from(&path);
+        assert_eq!(reloaded.last_notified_version.as_deref(), Some("0.2.5"));
+        assert_eq!(reloaded.last_seen_version.as_deref(), Some("0.2.4"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

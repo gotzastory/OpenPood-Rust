@@ -39,6 +39,8 @@ export const typeless = {
   checkForUpdates: (): Promise<UpdateStatus> => invoke("check_for_updates"),
   downloadUpdate: (): Promise<UpdateStatus> => invoke("download_update"),
   installUpdate: (): Promise<UpdateStatus> => invoke("install_update"),
+  getWhatsNew: (): Promise<{ version: string } | null> => invoke("get_whats_new"),
+  ackWhatsNew: (version: string): Promise<void> => invoke("ack_whats_new", { version }),
   onUpdateStatus: (callback: (status: UpdateStatus) => void) =>
     onEvent<UpdateStatus>("updater:status", callback),
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),

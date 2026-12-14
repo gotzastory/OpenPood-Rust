@@ -69,8 +69,10 @@ pub fn run() {
             );
         }
         app.manage(runtime::hotkeys::HotkeyRegistry::new());
+        let initial_onboarding_completed = app.state::<AppState>().settings.get().onboarding_completed;
         app.manage(runtime::updater::UpdaterManager::new(
             app.package_info().version.to_string(),
+            initial_onboarding_completed,
         ));
         runtime::updater::UpdaterManager::start_background_checks(handle.clone());
 
@@ -159,6 +161,17 @@ pub fn run() {
             app.handle(),
             settings.onboarding_completed,
         ));
+        let current_version = app.package_info().version.to_string();
+        if settings.onboarding_completed
+            && app
+                .state::<runtime::updater::UpdaterManager>()
+                .take_open_after_update(&current_version)
+        {
+            let _ = tauri::async_runtime::block_on(runtime::window::open_or_focus_main(
+                app.handle(),
+                "/",
+            ));
+        }
         Ok(())
     });
 
@@ -188,6 +201,8 @@ pub fn run() {
             commands::updater::check_for_updates,
             commands::updater::download_update,
             commands::updater::install_update,
+            commands::updater::get_whats_new,
+            commands::updater::ack_whats_new,
             commands::local_models::list_local_models,
             commands::local_models::download_local_model,
             commands::local_models::cancel_local_model_download,
