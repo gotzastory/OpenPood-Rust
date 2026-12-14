@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 use parking_lot::RwLock;
@@ -137,7 +136,7 @@ struct StoredSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 struct AppSettingsSansKey {
     api_base_url: String,
     model: String,
@@ -172,6 +171,12 @@ struct AppSettingsSansKey {
     local_idle_unload_sec: u32,
     #[serde(default = "default_true")]
     cloud_api_enabled: bool,
+}
+
+impl Default for AppSettingsSansKey {
+    fn default() -> Self {
+        default_stored().rest
+    }
 }
 
 fn default_stored() -> StoredSettings {
@@ -214,26 +219,38 @@ fn config_path() -> PathBuf {
 pub struct SettingsStore {
     path: PathBuf,
     stored: RwLock<StoredSettings>,
+    load_warning: parking_lot::Mutex<Option<String>>,
+    persist_blocked: bool,
 }
 
 impl SettingsStore {
     pub fn load() -> Self {
         let _ = super::ensure_store_dir();
-        let path = config_path();
-        let stored = if path.exists() {
-            match fs::read_to_string(&path) {
-                Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|_| default_stored()),
-                Err(_) => default_stored(),
-            }
-        } else {
-            default_stored()
-        };
+        Self::load_from(config_path())
+    }
+
+    pub fn load_from(path: PathBuf) -> Self {
+        let (stored, load_warning, persist_blocked) =
+            match super::load_json_or_backup::<StoredSettings>(&path, "config.json") {
+                super::LoadOutcome::Loaded(s) => (s, None, false),
+                super::LoadOutcome::Missing => (default_stored(), None, false),
+                super::LoadOutcome::CorruptBackup { backup_path } => {
+                    (default_stored(), Some(backup_path), false)
+                }
+                super::LoadOutcome::Failed => (default_stored(), None, true),
+            };
         let store = Self {
             path,
             stored: RwLock::new(stored),
+            load_warning: parking_lot::Mutex::new(load_warning),
+            persist_blocked,
         };
         store.migrate_legacy_api_key();
         store
+    }
+
+    pub fn take_load_warning(&self) -> Option<String> {
+        self.load_warning.lock().take()
     }
 
     fn migrate_legacy_api_key(&self) {
@@ -252,9 +269,12 @@ impl SettingsStore {
     }
 
     fn persist(&self, stored: &StoredSettings) -> Result<(), String> {
+        if self.persist_blocked {
+            return Err("ไฟล์ตั้งค่าเดิมอ่านไม่ได้ จึงไม่บันทึกทับ กรุณาตรวจสิทธิ์ไฟล์".to_string());
+        }
         let json = serde_json::to_string_pretty(stored)
             .map_err(|_| "บันทึกการตั้งค่าไม่สำเร็จ กรุณาตรวจสอบพื้นที่และสิทธิ์เขียนไฟล์".to_string())?;
-        fs::write(&self.path, json)
+        super::write_atomic(&self.path, json.as_bytes())
             .map_err(|_| "บันทึกการตั้งค่าไม่สำเร็จ กรุณาตรวจสอบพื้นที่และสิทธิ์เขียนไฟล์".to_string())
     }
 
@@ -384,14 +404,17 @@ impl SettingsStore {
         str_field!("micDeviceId", mic_device_id);
         bool_field!("launchAtStartup", launch_at_startup);
         bool_field!("playSound", play_sound);
-        if let Some(value) = obj.get("maxDurationSec").and_then(|v| v.as_u64()) {
-            let val = value as u32;
-            if val < 1 || val > MAX_RECORDING_SEC {
+        if let Some(raw) = obj.get("maxDurationSec") {
+            let valid = raw
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|v| (1..=MAX_RECORDING_SEC).contains(v));
+            let Some(val) = valid else {
                 return Err(format!(
                     "เวลาอัดเสียงต้องอยู่ระหว่าง 1–{} วินาที",
                     MAX_RECORDING_SEC
                 ));
-            }
+            };
             stored.rest.max_duration_sec = val;
         }
         bool_field!("onboardingCompleted", onboarding_completed);
@@ -561,6 +584,8 @@ mod tests {
         let store = super::SettingsStore {
             path,
             stored: parking_lot::RwLock::new(initial),
+            load_warning: parking_lot::Mutex::new(None),
+            persist_blocked: false,
         };
 
         let updated = store
@@ -585,6 +610,8 @@ mod tests {
         let store = super::SettingsStore {
             path,
             stored: parking_lot::RwLock::new(default_stored()),
+            load_warning: parking_lot::Mutex::new(None),
+            persist_blocked: false,
         };
 
         let valid_thai = "ก".repeat(1000);
@@ -600,6 +627,78 @@ mod tests {
         assert!(err.contains("1,000"));
         assert_ne!(store.get().model, "changed");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_legacy_config_without_new_fields_and_preserves_encrypted_key() {
+        let dir = std::env::temp_dir().join(format!("openpood_legacy_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"apiKeyEncrypted":"sealed-sentinel","model":"whisper-1"}"#,
+        )
+        .expect("write legacy config");
+
+        let store = super::SettingsStore::load_from(path);
+        assert!(store.take_load_warning().is_none());
+        let s = store.get();
+        assert_eq!(s.model, "whisper-1");
+        assert_eq!(s.chat_model, "google/gemini-2.5-flash-lite");
+        assert_eq!(s.translate_hotkey, "Control+Alt+T");
+        assert!(s.save_history);
+        assert!(!s.ai_polish_enabled);
+        assert_eq!(store.stored.read().api_key_encrypted, "sealed-sentinel");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_config_creates_backup_and_warns_without_overwriting_until_set() {
+        let dir = std::env::temp_dir().join(format!("openpood_corrupt_cfg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        std::fs::write(&path, b"{broken").expect("write broken config");
+
+        let store = super::SettingsStore::load_from(path.clone());
+        let warning = store.take_load_warning().expect("should emit backup warning");
+        assert!(warning.contains("config.json.corrupt-"));
+        assert_eq!(std::fs::read(&warning).expect("read backup"), b"{broken");
+        assert!(!path.exists());
+
+        store.set(serde_json::json!({ "model": "after-recover" })).expect("set after backup");
+        assert!(path.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persist_blocked_returns_err_when_backup_or_read_fails() {
+        let dir = std::env::temp_dir().join(format!("openpood_blocked_cfg_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        // Directory at config.json path cannot be read as a file -> LoadOutcome::Failed -> persist_blocked
+        std::fs::create_dir_all(&path).expect("create dir sentinel");
+
+        let store = super::SettingsStore::load_from(path);
+        let err = store
+            .set(serde_json::json!({ "model": "should-fail" }))
+            .expect_err("persist should be blocked");
+        assert!(err.contains("อ่านไม่ได้"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn max_duration_sec_rejects_u32_overflow() {
+        let dir = std::env::temp_dir().join(format!("openpood_dur_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let store = super::SettingsStore::load_from(dir.join("config.json"));
+        let err = store
+            .set(serde_json::json!({ "maxDurationSec": 4294967297u64 }))
+            .expect_err("overflow value must be rejected");
+        assert!(err.contains("เวลาอัดเสียง"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -49,7 +49,25 @@ pub fn run() {
     builder = builder.setup(|app| {
         let handle = app.handle().clone();
         let state = AppState::new(handle.clone());
+        let settings_warning = state.settings.take_load_warning();
+        let profiles_warning = state.app_profiles.take_load_warning();
         app.manage(state);
+        if let Some(backup_path) = settings_warning {
+            eprintln!("[settings] corrupt config backed up to {backup_path}");
+            let _ = notify_failure(
+                &handle,
+                "ไฟล์ตั้งค่าเสียหาย",
+                &format!("คืนค่าเริ่มต้นแล้ว สำรองไฟล์เดิมไว้ที่ {backup_path}"),
+            );
+        }
+        if let Some(backup_path) = profiles_warning {
+            eprintln!("[app_profiles] corrupt profiles backed up to {backup_path}");
+            let _ = notify_failure(
+                &handle,
+                "โปรไฟล์แอปเสียหาย",
+                &format!("คืนค่าเริ่มต้นแล้ว สำรองไฟล์เดิมไว้ที่ {backup_path}"),
+            );
+        }
         app.manage(runtime::hotkeys::HotkeyRegistry::new());
         app.manage(runtime::updater::UpdaterManager::new(
             app.package_info().version.to_string(),

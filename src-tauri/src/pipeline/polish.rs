@@ -70,14 +70,14 @@ pub async fn polish_text(
     settings: &AppSettings,
     options: &PolishPromptOptions<'_>,
     abort: &AtomicBool,
-) -> String {
+) -> Result<String, ()> {
     if text.trim().is_empty() {
-        return text.to_string();
+        return Ok(text.to_string());
     }
     let system_prompt = build_polish_system_prompt(options);
     match chat_complete(client, settings, &system_prompt, text, abort).await {
-        Ok(result) if !result.trim().is_empty() => result,
-        _ => text.to_string(),
+        Ok(result) if !result.trim().is_empty() => Ok(result),
+        _ => Err(()),
     }
 }
 

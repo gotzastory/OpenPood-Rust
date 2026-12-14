@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
@@ -109,7 +108,7 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut) {
 fn handle_mode_hotkey(app: AppHandle, mode: String) {
     let state = app.state::<AppState>();
     let recording = *state.recording_state.lock();
-    if state.hotkey_pending.load(Ordering::SeqCst)
+    if state.is_hotkey_pending()
         || matches!(
             recording,
             WidgetState::Starting | WidgetState::Processing
@@ -120,7 +119,7 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
     }
 
     let starting = matches!(recording, WidgetState::Idle | WidgetState::Skipped);
-    state.hotkey_pending.store(true, Ordering::SeqCst);
+    state.set_hotkey_pending(true);
 
     if starting {
         // Capture FG before the widget/recording UI can race the target app.
@@ -129,7 +128,12 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
         let _ = set_escape_cancel(&app, true);
     }
 
-    let _ = app.emit_to("widget", "hotkey:toggle-recording", mode);
+    if app.emit_to("widget", "hotkey:toggle-recording", mode).is_err() {
+        state.set_hotkey_pending(false);
+        if starting {
+            let _ = set_escape_cancel(&app, false);
+        }
+    }
 }
 
 pub fn set_escape_cancel(app: &AppHandle, enabled: bool) -> Result<(), String> {

@@ -1,5 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -27,11 +29,19 @@ struct HistoryDocument {
 }
 
 #[derive(Debug)]
-pub struct HistoryEncryptionUnavailable;
+pub enum HistoryPersistError {
+    Unreadable,
+    Io,
+}
 
-impl std::fmt::Display for HistoryEncryptionUnavailable {
+impl std::fmt::Display for HistoryPersistError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ระบบเข้ารหัสประวัติยังไม่พร้อม จึงไม่บันทึกประวัติลงดิสก์")
+        match self {
+            Self::Unreadable => f.write_str(
+                "ไฟล์ประวัติเดิมอ่านไม่ได้ ครั้งนี้เก็บไว้ชั่วคราวในแอป ไปที่หน้า History เพื่อสำรองและรีเซ็ต",
+            ),
+            Self::Io => f.write_str("บันทึกประวัติไม่สำเร็จ กรุณาตรวจสอบพื้นที่หรือสิทธิ์เขียนไฟล์"),
+        }
     }
 }
 
@@ -42,7 +52,7 @@ fn history_path() -> PathBuf {
 fn valid_entry(entry: &HistoryEntry) -> bool {
     !entry.id.is_empty()
         && !entry.text.trim().is_empty()
-        && entry.text.len() <= MAX_TEXT_CHARS
+        && entry.text.chars().count() <= MAX_TEXT_CHARS
         && !entry.model.is_empty()
         && entry.duration_ms < u64::MAX / 2
 }
@@ -123,6 +133,7 @@ pub struct HistoryStore {
     path: PathBuf,
     entries: Mutex<Vec<HistoryEntry>>,
     unreadable: Mutex<bool>,
+    notified_unreadable: AtomicBool,
 }
 
 impl HistoryStore {
@@ -137,6 +148,7 @@ impl HistoryStore {
             path,
             entries: Mutex::new(entries),
             unreadable: Mutex::new(unreadable),
+            notified_unreadable: AtomicBool::new(false),
         }
     }
 
@@ -164,21 +176,23 @@ impl HistoryStore {
         }
     }
 
-    fn persist(&self, entries: &[HistoryEntry]) -> Result<(), HistoryEncryptionUnavailable> {
+    pub fn should_notify_unreadable(&self) -> bool {
+        !self.notified_unreadable.swap(true, Ordering::SeqCst)
+    }
+
+    fn persist(&self, entries: &[HistoryEntry]) -> Result<(), HistoryPersistError> {
         if *self.unreadable.lock() {
-            return Ok(());
+            return Err(HistoryPersistError::Unreadable);
         }
         let doc = HistoryDocument {
             entries: entries.to_vec(),
         };
-        let plain = serde_json::to_string(&doc).map_err(|_| HistoryEncryptionUnavailable)?;
-        let encrypted = encrypt_blob(&plain).map_err(|_| HistoryEncryptionUnavailable)?;
+        let plain = serde_json::to_string(&doc).map_err(|_| HistoryPersistError::Io)?;
+        let encrypted = encrypt_blob(&plain).map_err(|_| HistoryPersistError::Io)?;
         let mut blob = Vec::with_capacity(HISTORY_FILE_MAGIC.len() + encrypted.len());
         blob.extend_from_slice(HISTORY_FILE_MAGIC);
         blob.extend_from_slice(&encrypted);
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, &blob).map_err(|_| HistoryEncryptionUnavailable)?;
-        fs::rename(&tmp, &self.path).map_err(|_| HistoryEncryptionUnavailable)?;
+        super::write_atomic(&self.path, &blob).map_err(|_| HistoryPersistError::Io)?;
         Ok(())
     }
 
@@ -194,6 +208,25 @@ impl HistoryStore {
             *flag = false;
             prev
         };
+        if prev_unreadable {
+            if self.path.exists() {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis())
+                    .unwrap_or(0);
+                let backup = self.path.with_file_name(format!("history.json.corrupt-{ts}"));
+                if fs::rename(&self.path, &backup).is_err() {
+                    *self.unreadable.lock() = true;
+                    return Err("สำรองไฟล์ประวัติที่เสียหายไม่สำเร็จ".to_string());
+                }
+            }
+            if self.persist(&entries).is_err() {
+                *self.unreadable.lock() = true;
+                return Err("ล้างประวัติไม่สำเร็จ".to_string());
+            }
+            self.notified_unreadable.store(false, Ordering::SeqCst);
+            return Ok(entries.clone());
+        }
         let empty: Vec<HistoryEntry> = Vec::new();
         if self.persist(&empty).is_err() {
             *self.unreadable.lock() = prev_unreadable;
@@ -220,7 +253,7 @@ impl HistoryStore {
         Ok(entries.clone())
     }
 
-    pub fn add(&self, text: String, duration_ms: u64, model: &str) -> Result<HistoryEntry, HistoryEncryptionUnavailable> {
+    pub fn add(&self, text: String, duration_ms: u64, model: &str) -> Result<HistoryEntry, HistoryPersistError> {
         let entry = HistoryEntry {
             id: Uuid::new_v4().to_string(),
             text: text.clone(),
@@ -341,5 +374,66 @@ mod tests {
         assert_eq!(reloaded.list()[0].id, second.id);
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn unreadable_add_returns_err_keeps_memory_and_clear_backs_up() {
+        let dir = std::env::temp_dir().join(format!("openpood-hist-t4-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("history.json");
+        std::fs::write(&path, b"{corrupt-data").expect("write corrupt");
+
+        let store = HistoryStore::load_from_path(path.clone());
+        assert!(store.stats().unreadable);
+
+        let err = store
+            .add("บันทึกชั่วคราว".into(), 1200, "test-model")
+            .expect_err("add while unreadable must return Err");
+        assert!(err.to_string().contains("สำรองและรีเซ็ต"));
+        assert_eq!(store.list().len(), 1);
+        assert!(store.should_notify_unreadable());
+        assert!(!store.should_notify_unreadable());
+
+        let recovered = store.clear().expect("clear backs up and persists memory");
+        assert_eq!(recovered.len(), 1);
+        assert!(!store.stats().unreadable);
+
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("history.json.corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"{corrupt-data");
+
+        let reloaded = HistoryStore::load_from_path(path);
+        assert_eq!(reloaded.list().len(), 1);
+        assert_eq!(reloaded.list()[0].text, "บันทึกชั่วคราว");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn valid_entry_checks_unicode_char_count() {
+        use super::{valid_entry, HistoryEntry, MAX_TEXT_CHARS};
+        let ok_entry = HistoryEntry {
+            id: "1".into(),
+            text: "ก".repeat(40_000),
+            model: "m".into(),
+            timestamp: 1,
+            duration_ms: 100,
+            word_count: 1,
+        };
+        assert!(valid_entry(&ok_entry));
+
+        let too_long = HistoryEntry {
+            id: "2".into(),
+            text: "a".repeat(MAX_TEXT_CHARS + 1),
+            model: "m".into(),
+            timestamp: 1,
+            duration_ms: 100,
+            word_count: 1,
+        };
+        assert!(!valid_entry(&too_long));
     }
 }

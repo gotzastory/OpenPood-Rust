@@ -1,6 +1,7 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use parking_lot::Mutex;
 use reqwest::Client;
@@ -42,6 +43,7 @@ impl WidgetState {
 #[derive(Default)]
 pub struct RunSlots {
     active: AtomicUsize,
+    current: Mutex<Option<String>>,
     aborts: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
@@ -51,12 +53,18 @@ impl RunSlots {
         self.active
             .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
             .ok()?;
+        *self.current.lock() = Some(request_id.to_owned());
         Some(self.aborts.lock().entry(request_id.to_owned()).or_default().clone())
     }
 
     pub fn end(&self, request_id: &str) {
         self.aborts.lock().remove(request_id);
+        *self.current.lock() = None;
         self.active.store(0, Ordering::SeqCst);
+    }
+
+    pub fn is_running(&self, id: &str) -> bool {
+        self.current.lock().as_deref() == Some(id)
     }
 
     // shortcut: a cancel for a run that already ended, or never got sent, leaves
@@ -84,11 +92,29 @@ pub struct AppState {
     pub http: Client,
     pub runs: RunSlots,
     pub recording_state: Mutex<WidgetState>,
-    pub hotkey_pending: AtomicBool,
+    pub hotkey_pending_since: AtomicU64,
     pub pending_foreground: Mutex<Option<ForegroundWindow>>,
 }
 
 impl AppState {
+    fn now_ms() -> u64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        (START.get_or_init(Instant::now).elapsed().as_millis() as u64).max(1)
+    }
+
+    pub fn is_pending_at(since: u64, now_ms: u64) -> bool {
+        since != 0 && now_ms.saturating_sub(since) < crate::runtime::HOTKEY_PENDING_TIMEOUT_MS
+    }
+
+    pub fn is_hotkey_pending(&self) -> bool {
+        Self::is_pending_at(self.hotkey_pending_since.load(Ordering::SeqCst), Self::now_ms())
+    }
+
+    pub fn set_hotkey_pending(&self, pending: bool) {
+        let value = if pending { Self::now_ms() } else { 0 };
+        self.hotkey_pending_since.store(value, Ordering::SeqCst);
+    }
+
     pub fn new(app_handle: AppHandle) -> Self {
         let settings = Arc::new(SettingsStore::load());
         let history = Arc::new(HistoryStore::load());
@@ -105,7 +131,7 @@ impl AppState {
             http: http_client(),
             runs: RunSlots::default(),
             recording_state: Mutex::new(WidgetState::Idle),
-            hotkey_pending: AtomicBool::new(false),
+            hotkey_pending_since: AtomicU64::new(0),
             pending_foreground: Mutex::new(None),
         }
     }
@@ -162,6 +188,24 @@ mod tests {
         assert!(runs.is_busy());
         runs.end("a");
         assert!(!runs.is_busy());
+        assert!(!runs.is_running("a"));
         assert!(runs.begin("b").is_some());
+    }
+
+    #[test]
+    fn run_slots_tracks_current_request_id() {
+        let runs = RunSlots::default();
+        let _a = runs.begin("a").unwrap();
+        assert!(runs.is_running("a"));
+        assert!(!runs.is_running("b"));
+        runs.end("a");
+        assert!(!runs.is_running("a"));
+    }
+
+    #[test]
+    fn hotkey_pending_expires_after_timeout() {
+        assert!(!AppState::is_pending_at(0, 100));
+        assert!(AppState::is_pending_at(1000, 1100));
+        assert!(!AppState::is_pending_at(1000, 3001));
     }
 }

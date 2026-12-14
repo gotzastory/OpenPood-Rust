@@ -233,7 +233,9 @@ impl UpdaterManager {
                     inner.last_notified_version = Some(version.to_string());
                     inner.pending_notify = None;
                 }
-                let _ = save_last_notified_version_to(&updater_state_path(), version);
+                if let Err(err) = save_last_notified_version_to(&updater_state_path(), version) {
+                    eprintln!("[updater] save last_notified_version failed: {err}");
+                }
             }
             Err(_) => {
                 self.inner.lock().pending_notify = Some(version.to_string());

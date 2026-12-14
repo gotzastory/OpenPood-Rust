@@ -176,7 +176,7 @@ export function HistoryPage({ onQuickFix }: { onQuickFix?: (text: string) => voi
     : {
         title: historyUnreadable ? "ล้างไฟล์ประวัติที่เสียหาย?" : "ล้างประวัติทั้งหมด?",
         description: historyUnreadable
-          ? "ไฟล์ประวัติเดิมอ่านไม่ได้ การล้างจะลบไฟล์ที่เสียหายทิ้งเพื่อให้บันทึกประวัติใหม่ได้ตามปกติ"
+          ? "จะสำรองไฟล์เดิมเป็น .corrupt แล้วเริ่มไฟล์ประวัติใหม่"
           : `ข้อความที่ถอดเสียงไว้ทั้ง ${entries?.length ?? 0} รายการจะถูกลบออกจากเครื่องนี้ และกู้คืนไม่ได้`,
         confirmLabel: historyUnreadable ? "ล้างไฟล์ประวัติ" : "ลบทั้งหมด",
         onConfirm: () => void clearHistory(),

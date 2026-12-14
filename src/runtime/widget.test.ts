@@ -11,6 +11,7 @@ let toggle: (mode: 'dictate' | 'translate') => void;
 let cancel: () => void;
 let unload: () => void;
 let pill: { dataset: { state: string } };
+let skippedText: { textContent: string };
 let api: {
   getSettings: ReturnType<typeof vi.fn>; setRecordingState: ReturnType<typeof vi.fn>; runTranscription: ReturnType<typeof vi.fn>;
   cancelTranscription: ReturnType<typeof vi.fn>; reportRecordingError: ReturnType<typeof vi.fn>;
@@ -27,7 +28,8 @@ beforeEach(() => {
     runTranscription: vi.fn().mockResolvedValue({ ok: true }), cancelTranscription: vi.fn().mockResolvedValue(undefined), reportRecordingError: vi.fn(),
   };
   pill = { dataset: { state: 'idle' } };
-  const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, wave: {
+  skippedText = { textContent: '' };
+  const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, 'skipped-text': skippedText, wave: {
     width: 160, height: 28, getContext: () => ({ clearRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn() }),
   } };
   vi.stubGlobal('document', { getElementById: (id: string) => elements[id] });
@@ -112,5 +114,17 @@ describe('widget asynchronous transitions', () => {
     expect(pill.dataset.state).toBe('idle');
     toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.start).toHaveBeenCalledTimes(2);
+  });
+  it('shows polish-failed fallback hint for 2 seconds when polishFailed is true', async () => {
+    api.runTranscription.mockResolvedValue({ ok: true, text: 'raw', pasted: true, polishFailed: true });
+    toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(500);
+    toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
+    expect(pill.dataset.state).toBe('skipped');
+    expect(skippedText.textContent).toBe('เกลาข้อความไม่สำเร็จ ใช้ข้อความดิบ');
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(pill.dataset.state).toBe('skipped');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pill.dataset.state).toBe('idle');
   });
 });

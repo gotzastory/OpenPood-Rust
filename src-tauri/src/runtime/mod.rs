@@ -14,8 +14,18 @@ pub const MIN_RECORDING_MS: u64 = 400;
 pub const RECORDER_STOP_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_RECORDING_SEC: u32 = 600;
 pub const CLIPBOARD_SETTLE_MS: u64 = 40;
+pub const CLIPBOARD_RESTORE_MS: u64 = 1_000;
+pub const CANCEL_WAIT_MS: u64 = 3_000;
+pub const HOTKEY_PENDING_TIMEOUT_MS: u64 = 2_000;
+pub const MAX_CLIPBOARD_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_HISTORY_ENTRIES: usize = 500;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
+
+pub const CANCELLED_MSG: &str = "ยกเลิกการทำงานแล้ว";
+
+pub fn is_cancelled(msg: &str) -> bool {
+    msg == CANCELLED_MSG
+}
 
 pub const TH_EN_PROMPT_BIAS: &str =
     "สวัสดีครับ วันนี้คุยกันเป็นภาษาไทยและภาษาอังกฤษ เช่น hello world project API";

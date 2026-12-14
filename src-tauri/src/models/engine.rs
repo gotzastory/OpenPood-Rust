@@ -203,7 +203,7 @@ impl LocalSttBackend for WhisperEngine {
                 Ok(text) => Ok(text),
                 Err(err) => {
                     if req.abort.load(Ordering::SeqCst) {
-                        return Err("ยกเลิกการทำงานแล้ว".to_string());
+                        return Err(crate::runtime::CANCELLED_MSG.to_string());
                     }
                     // Tier-2 defensive fallback: if GPU inference failed under Auto, drop GPU
                     // context immediately and retry once on CPU AVX2.
@@ -223,6 +223,7 @@ impl LocalSttBackend for WhisperEngine {
                         ctx = cpu_ctx;
                         active_backend = "cpu".to_string();
                         let _ = active_backend;
+                        let abort_for_cpu = req.abort.clone();
                         WhisperEngine::run_inference(
                             &ctx,
                             &req.samples,
@@ -230,7 +231,13 @@ impl LocalSttBackend for WhisperEngine {
                             &req.initial_prompt,
                             req.abort,
                         )
-                        .map_err(|cpu_err| format!("ถอดเสียงแบบออฟไลน์ไม่สำเร็จ (CPU fallback): {cpu_err}"))
+                        .map_err(|cpu_err| {
+                            if abort_for_cpu.load(Ordering::SeqCst) {
+                                crate::runtime::CANCELLED_MSG.to_string()
+                            } else {
+                                format!("ถอดเสียงแบบออฟไลน์ไม่สำเร็จ (CPU fallback): {cpu_err}")
+                            }
+                        })
                     } else {
                         Err(format!("ถอดเสียงแบบออฟไลน์ไม่สำเร็จ ({active_backend}): {err}"))
                     }

@@ -89,6 +89,7 @@ export interface TranscribeResult {
   /** false when the foreground window changed mid-request and the text was
    * left on the clipboard instead of pasted. */
   pasted?: boolean;
+  polishFailed?: boolean;
 }
 
 export type WidgetState = "idle" | "starting" | "recording" | "processing" | "skipped";

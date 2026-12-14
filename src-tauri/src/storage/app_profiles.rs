@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 use parking_lot::RwLock;
@@ -185,6 +184,8 @@ fn app_profiles_path() -> PathBuf {
 pub struct AppProfilesStore {
     path: PathBuf,
     data: RwLock<AppProfilesFile>,
+    load_warning: parking_lot::Mutex<Option<String>>,
+    persist_blocked: bool,
 }
 
 impl AppProfilesStore {
@@ -194,28 +195,51 @@ impl AppProfilesStore {
     }
 
     fn load_from(path: PathBuf) -> Self {
-        let data = if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|raw| serde_json::from_str::<AppProfilesFile>(&raw).ok())
-                .unwrap_or_else(|| AppProfilesFile {
-                    profiles: default_profiles(),
-                })
-        } else {
-            AppProfilesFile {
-                profiles: default_profiles(),
-            }
-        };
+        let (data, load_warning, persist_blocked) =
+            match super::load_json_or_backup::<AppProfilesFile>(&path, "app-profiles.json") {
+                super::LoadOutcome::Loaded(d) => (d, None, false),
+                super::LoadOutcome::Missing => (
+                    AppProfilesFile {
+                        profiles: default_profiles(),
+                    },
+                    None,
+                    false,
+                ),
+                super::LoadOutcome::CorruptBackup { backup_path } => (
+                    AppProfilesFile {
+                        profiles: default_profiles(),
+                    },
+                    Some(backup_path),
+                    false,
+                ),
+                super::LoadOutcome::Failed => (
+                    AppProfilesFile {
+                        profiles: default_profiles(),
+                    },
+                    None,
+                    true,
+                ),
+            };
         Self {
             path,
             data: RwLock::new(data),
+            load_warning: parking_lot::Mutex::new(load_warning),
+            persist_blocked,
         }
     }
 
+    pub fn take_load_warning(&self) -> Option<String> {
+        self.load_warning.lock().take()
+    }
+
     fn persist(&self, data: &AppProfilesFile) -> Result<(), String> {
+        if self.persist_blocked {
+            return Err("โปรไฟล์แอปเดิมอ่านไม่ได้ จึงไม่บันทึกทับ กรุณาตรวจสิทธิ์ไฟล์".to_string());
+        }
         let json = serde_json::to_string_pretty(data)
             .map_err(|_| "บันทึกโปรไฟล์แอปไม่สำเร็จ".to_string())?;
-        fs::write(&self.path, json).map_err(|_| "บันทึกโปรไฟล์แอปไม่สำเร็จ".to_string())
+        super::write_atomic(&self.path, json.as_bytes())
+            .map_err(|_| "บันทึกโปรไฟล์แอปไม่สำเร็จ".to_string())
     }
 
     pub fn list(&self) -> Vec<AppProfile> {
@@ -296,6 +320,7 @@ impl AppProfilesStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn temp_store_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
@@ -359,5 +384,38 @@ mod tests {
             ResolvedAppContext::default()
         );
         assert_eq!(store.resolve_for_process(None), ResolvedAppContext::default());
+    }
+
+    #[test]
+    fn corrupt_app_profiles_creates_backup_and_warns() {
+        let dir = temp_store_path("corrupt");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("app-profiles.json");
+        fs::write(&path, b"{broken").expect("write broken");
+
+        let store = AppProfilesStore::load_from(path.clone());
+        let warning = store.take_load_warning().expect("warning expected");
+        assert!(warning.contains("app-profiles.json.corrupt-"));
+        assert_eq!(fs::read(&warning).expect("read backup"), b"{broken");
+        assert!(!path.exists());
+
+        store.remove("nonexistent").expect("persist after backup");
+        assert!(path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persist_blocked_when_app_profiles_unreadable() {
+        let dir = temp_store_path("blocked");
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("app-profiles.json");
+        fs::create_dir_all(&path).expect("dir sentinel");
+
+        let store = AppProfilesStore::load_from(path);
+        let err = store.remove("code").expect_err("persist should be blocked");
+        assert!(err.contains("อ่านไม่ได้"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

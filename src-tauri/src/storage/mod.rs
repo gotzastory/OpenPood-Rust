@@ -3,7 +3,57 @@ pub mod dictionary;
 pub mod history;
 pub mod settings;
 
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("data"));
+    tmp_name.push(".tmp");
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut file = File::create(&tmp_path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp_path, path)
+}
+
+pub enum LoadOutcome<T> {
+    Loaded(T),
+    Missing,
+    CorruptBackup { backup_path: String },
+    Failed,
+}
+
+pub fn load_json_or_backup<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    backup_prefix: &str,
+) -> LoadOutcome<T> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return LoadOutcome::Missing,
+        Err(_) => return LoadOutcome::Failed,
+    };
+    if let Ok(parsed) = serde_json::from_str::<T>(&raw) {
+        return LoadOutcome::Loaded(parsed);
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let backup_path = path.with_file_name(format!("{backup_prefix}.corrupt-{ts}"));
+    match fs::rename(path, &backup_path) {
+        Ok(()) => LoadOutcome::CorruptBackup {
+            backup_path: backup_path.to_string_lossy().into_owned(),
+        },
+        Err(_) => LoadOutcome::Failed,
+    }
+}
 
 /// Must match `identifier` in tauri.conf.json (Tauri's own app data dir name).
 pub const APP_IDENTIFIER: &str = "com.openpood.desktop";

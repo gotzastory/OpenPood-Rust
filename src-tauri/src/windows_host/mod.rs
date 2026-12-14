@@ -16,7 +16,6 @@ pub struct ClipboardState {
     pub sequence: u32,
     pub has_files: bool,
     pub has_unsupported: bool,
-    pub has_formats: bool,
 }
 
 pub fn known_foreground(window: &ForegroundWindow) -> bool {
@@ -37,7 +36,6 @@ pub fn clipboard_state() -> Result<ClipboardState, String> {
         sequence,
         has_files: flags & FILES != 0,
         has_unsupported: flags & UNSUPPORTED != 0,
-        has_formats: flags & ANY != 0,
     })
 }
 
@@ -57,9 +55,22 @@ pub fn send_ctrl_v(hwnd: isize, sequence: u32) -> Result<&'static str, String> {
     Ok("pasted")
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ClipboardSnapshot {
+    pub items: Vec<(u32, Vec<u8>)>,
+}
+
+pub fn snapshot_clipboard(max_bytes: usize) -> Result<ClipboardSnapshot, String> {
+    native::snapshot_clipboard(max_bytes)
+}
+
+pub fn restore_clipboard_snapshot(snap: &ClipboardSnapshot) -> Result<(), String> {
+    native::restore_clipboard_snapshot(snap)
+}
+
 pub fn check_abort(abort: &AtomicBool) -> Result<(), String> {
     if abort.load(Ordering::SeqCst) {
-        Err("ยกเลิกการทำงานแล้ว".into())
+        Err(crate::runtime::CANCELLED_MSG.into())
     } else {
         Ok(())
     }
@@ -105,12 +116,16 @@ mod native {
     use std::ffi::c_void;
 
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, SetLastError, HGLOBAL, HWND, WIN32_ERROR};
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
-        GetClipboardSequenceNumber, OpenClipboard,
+    use windows::Win32::Foundation::{
+        CloseHandle, GetLastError, GlobalFree, SetLastError, HANDLE, HGLOBAL, HWND, WIN32_ERROR,
     };
-    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData,
+        GetClipboardFormatNameW, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows::Win32::System::Threading::{
         AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
         PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -193,6 +208,78 @@ mod native {
         result
     }
 
+    pub fn snapshot_clipboard(max_bytes: usize) -> Result<super::ClipboardSnapshot, String> {
+        unsafe { OpenClipboard(None) }.map_err(|_| "clipboard unavailable".to_string())?;
+        let mut items = Vec::new();
+        let mut total_bytes: usize = 0;
+        let mut format = 0u32;
+        let result = loop {
+            unsafe { SetLastError(WIN32_ERROR(0)) };
+            format = unsafe { EnumClipboardFormats(format) };
+            if format == 0 {
+                break if unsafe { GetLastError() }.0 == 0 {
+                    Ok(super::ClipboardSnapshot { items })
+                } else {
+                    Err("clipboard enumeration failed".to_string())
+                };
+            }
+            // Skip GDI-handle formats; Windows synthesizes them from CF_DIB / CF_DIBV5.
+            if matches!(format, 2 | 3 | 9 | 14) {
+                continue;
+            }
+            let Ok(handle) = (unsafe { GetClipboardData(format) }) else {
+                continue;
+            };
+            let mem = HGLOBAL(handle.0);
+            let ptr = unsafe { GlobalLock(mem) };
+            if ptr.is_null() {
+                continue;
+            }
+            let size = unsafe { GlobalSize(mem) };
+            if total_bytes.saturating_add(size) > max_bytes {
+                let _ = unsafe { GlobalUnlock(mem) };
+                break Err("clipboard snapshot exceeds max bytes".to_string());
+            }
+            let bytes = if size == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(ptr as *const u8, size) }.to_vec()
+            };
+            let _ = unsafe { GlobalUnlock(mem) };
+            total_bytes += bytes.len();
+            items.push((format, bytes));
+        };
+        let _ = unsafe { CloseClipboard() };
+        result
+    }
+
+    pub fn restore_clipboard_snapshot(snap: &super::ClipboardSnapshot) -> Result<(), String> {
+        unsafe { OpenClipboard(None) }.map_err(|_| "clipboard unavailable".to_string())?;
+        if unsafe { EmptyClipboard() }.is_err() {
+            let _ = unsafe { CloseClipboard() };
+            return Err("empty clipboard failed".to_string());
+        }
+        for (format, bytes) in &snap.items {
+            let Ok(hmem) = (unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }) else {
+                continue;
+            };
+            let ptr = unsafe { GlobalLock(hmem) };
+            if ptr.is_null() {
+                let _ = unsafe { GlobalFree(Some(hmem)) };
+                continue;
+            }
+            if !bytes.is_empty() {
+                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len()) };
+            }
+            let _ = unsafe { GlobalUnlock(hmem) };
+            if unsafe { SetClipboardData(*format, Some(HANDLE(hmem.0))) }.is_err() {
+                let _ = unsafe { GlobalFree(Some(hmem)) };
+            }
+        }
+        let _ = unsafe { CloseClipboard() };
+        Ok(())
+    }
+
     fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -265,6 +352,12 @@ mod native {
     }
     pub fn clipboard_flags() -> Result<u8, String> {
         Err("clipboard unavailable".into())
+    }
+    pub fn snapshot_clipboard(_max_bytes: usize) -> Result<super::ClipboardSnapshot, String> {
+        Ok(super::ClipboardSnapshot::default())
+    }
+    pub fn restore_clipboard_snapshot(_snap: &super::ClipboardSnapshot) -> Result<(), String> {
+        Ok(())
     }
     pub fn restore_foreground(_: isize) -> bool {
         false

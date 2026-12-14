@@ -49,12 +49,13 @@ export function mountWidget(root: HTMLElement) {
         </div>
         <div role="status" class="hidden whitespace-nowrap text-xs group-data-[state=starting]:block">กำลังเปิดไมโครโฟน...</div>
         <div id="skipped-content" class="hidden items-center whitespace-nowrap text-xs text-brand-paper/75 group-data-[state=skipped]:flex">
-          <span>ไม่ได้ยินเสียง</span>
+          <span id="skipped-text">ไม่ได้ยินเสียง</span>
         </div>
       </div>
     </div>
   `;
 
+  const skippedText = document.getElementById("skipped-text")!;
   const pillWrap = document.getElementById("pill-wrap")!;
   const micLabel = document.getElementById("mic-label")!;
   const canvas = document.getElementById("wave") as HTMLCanvasElement;
@@ -165,11 +166,12 @@ export function mountWidget(root: HTMLElement) {
     clearTimeout(maxDurationTimer);
   }
 
-  function showSkippedHint() {
+  function showSkippedHint(message = "ไม่ได้ยินเสียง", durationMs = SKIPPED_HINT_MS) {
+    skippedText.textContent = message;
     setState("skipped");
     skippedTimer = window.setTimeout(() => {
       if (state === "skipped") setState("idle");
-    }, SKIPPED_HINT_MS);
+    }, durationMs);
   }
 
   async function finishRecording() {
@@ -206,7 +208,10 @@ export function mountWidget(root: HTMLElement) {
           payloadMime = mimeType.split(';')[0]?.trim() || 'audio/webm';
         }
       }
-      await window.typeless.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
+      const result = await window.typeless.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
+      if (currentSession === session && result?.polishFailed) {
+        showSkippedHint("เกลาข้อความไม่สำเร็จ ใช้ข้อความดิบ", 2000);
+      }
     } catch {
       if (currentSession === session) {
         recorder.cancel();

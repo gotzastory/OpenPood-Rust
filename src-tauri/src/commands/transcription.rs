@@ -36,6 +36,7 @@ pub async fn run_transcription(
             text: None,
             error: Some("invalid transcription payload".into()),
             pasted: None,
+            polish_failed: None,
         });
     }
 
@@ -47,6 +48,7 @@ pub async fn run_transcription(
             text: None,
             error: Some(LlmError::message(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE).to_string()),
             pasted: None,
+            polish_failed: None,
         });
     }
 
@@ -56,6 +58,7 @@ pub async fn run_transcription(
             text: None,
             error: Some("กำลังทำงาน กรุณารอสักครู่".into()),
             pasted: None,
+            polish_failed: None,
         });
     };
     let services = PipelineServices {
@@ -69,7 +72,7 @@ pub async fn run_transcription(
 
     if !result.ok {
         if let Some(error) = &result.error {
-            if error != "ยกเลิกการทำงานแล้ว" {
+            if !crate::runtime::is_cancelled(error) {
                 let _ = crate::notify_failure(&state.app_handle, "ทำงานไม่สำเร็จ", error);
             }
         }
@@ -84,7 +87,9 @@ pub async fn cancel_transcription(state: State<'_, AppState>, request_id: String
         return Ok(());
     }
     state.runs.cancel(&request_id);
-    while state.runs.is_busy() {
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_millis(crate::runtime::CANCEL_WAIT_MS);
+    while state.runs.is_running(&request_id) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     Ok(())
@@ -95,9 +100,7 @@ pub fn set_recording_state(app_state: State<'_, AppState>, state: String) -> Res
     let Some(widget_state) = WidgetState::from_str(&state) else {
         return Ok(());
     };
-    app_state
-        .hotkey_pending
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+    app_state.set_hotkey_pending(false);
     *app_state.recording_state.lock() = widget_state;
     let needs_escape = matches!(
         widget_state,

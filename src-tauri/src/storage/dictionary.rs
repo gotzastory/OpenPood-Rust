@@ -238,10 +238,19 @@ impl DictionaryStore {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn empty_for_test(path: PathBuf) -> Self {
+        Self {
+            path,
+            data: RwLock::new(DictionaryFile::default()),
+        }
+    }
+
     fn persist(&self, data: &DictionaryFile) -> Result<(), String> {
         let json = serde_json::to_string_pretty(data)
             .map_err(|_| "บันทึกพจนานุกรมไม่สำเร็จ".to_string())?;
-        fs::write(&self.path, json).map_err(|_| "บันทึกพจนานุกรมไม่สำเร็จ".to_string())
+        super::write_atomic(&self.path, json.as_bytes())
+            .map_err(|_| "บันทึกพจนานุกรมไม่สำเร็จ".to_string())
     }
 
     pub fn list_words(&self) -> Vec<String> {
