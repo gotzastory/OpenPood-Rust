@@ -15,12 +15,16 @@ pub struct PasteResult {
     pub reason: Option<&'static str>,
 }
 
+fn failed(reason: &'static str) -> PasteResult {
+    PasteResult {
+        pasted: false,
+        reason: Some(reason),
+    }
+}
+
 fn early_abort(abort: &AtomicBool) -> Option<PasteResult> {
     if check_abort(abort).is_err() {
-        Some(PasteResult {
-            pasted: false,
-            reason: Some("aborted"),
-        })
+        Some(failed("aborted"))
     } else {
         None
     }
@@ -40,10 +44,7 @@ pub async fn paste_at_cursor(
         Some(t) if known_foreground(t) => t,
         _ => {
             let _ = app.clipboard().write_text(text);
-            return PasteResult {
-                pasted: false,
-                reason: Some("target-unknown"),
-            };
+            return failed("target-unknown");
         }
     };
 
@@ -51,19 +52,13 @@ pub async fn paste_at_cursor(
         Ok(state) => state,
         Err(_) => {
             let _ = app.clipboard().write_text(text);
-            return PasteResult {
-                pasted: false,
-                reason: Some("paste-failed"),
-            };
+            return failed("paste-failed");
         }
     };
 
     // Only file drops are kept; other formats get overwritten by the transcript.
     if before.has_files {
-        return PasteResult {
-            pasted: false,
-            reason: Some("clipboard-preserved"),
-        };
+        return failed("clipboard-preserved");
     }
 
     let previous = if before.has_unsupported {
@@ -76,34 +71,22 @@ pub async fn paste_at_cursor(
         Ok(state) => state,
         Err(_) => {
             let _ = app.clipboard().write_text(text);
-            return PasteResult {
-                pasted: false,
-                reason: Some("paste-failed"),
-            };
+            return failed("paste-failed");
         }
     };
     if after.sequence != before.sequence {
         let _ = app.clipboard().write_text(text);
-        return PasteResult {
-            pasted: false,
-            reason: Some("clipboard-preserved"),
-        };
+        return failed("clipboard-preserved");
     }
 
     if app.clipboard().write_text(text).is_err() {
-        return PasteResult {
-            pasted: false,
-            reason: Some("paste-failed"),
-        };
+        return failed("paste-failed");
     }
 
     let written = match clipboard_state() {
         Ok(state) => state,
         Err(_) => {
-            return PasteResult {
-                pasted: false,
-                reason: Some("paste-failed"),
-            };
+            return failed("paste-failed");
         }
     };
 
@@ -111,10 +94,7 @@ pub async fn paste_at_cursor(
         if let Some(snap) = &previous {
             let _ = restore_clipboard_snapshot(snap);
         }
-        return PasteResult {
-            pasted: false,
-            reason: Some("clipboard-preserved"),
-        };
+        return failed("clipboard-preserved");
     }
 
     tokio::time::sleep(std::time::Duration::from_millis(CLIPBOARD_SETTLE_MS)).await;
@@ -122,10 +102,7 @@ pub async fn paste_at_cursor(
         if let Some(snap) = &previous {
             let _ = restore_clipboard(&app, snap, text, written.sequence);
         }
-        return PasteResult {
-            pasted: false,
-            reason: Some("aborted"),
-        };
+        return failed("aborted");
     }
 
     match send_ctrl_v(target.hwnd, written.sequence) {
@@ -133,23 +110,14 @@ pub async fn paste_at_cursor(
             if let Some(snap) = &previous {
                 let _ = restore_clipboard(&app, snap, text, written.sequence);
             }
-            return PasteResult {
-                pasted: false,
-                reason: Some("clipboard-preserved"),
-            };
+            return failed("clipboard-preserved");
         }
         Ok(reply) if reply == "focus-changed" => {
-            return PasteResult {
-                pasted: false,
-                reason: Some("focus-changed"),
-            };
+            return failed("focus-changed");
         }
         Ok(reply) if reply == "pasted" => {}
         Ok(_) | Err(_) => {
-            return PasteResult {
-                pasted: false,
-                reason: Some("paste-failed"),
-            };
+            return failed("paste-failed");
         }
     }
 

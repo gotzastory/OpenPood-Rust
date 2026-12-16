@@ -29,7 +29,8 @@ function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
   };
 }
 
-export const typeless = {
+export const openpood = {
+  /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
   cancelTranscription: (requestId: string): Promise<void> =>
     invoke("cancel_transcription", { requestId }),
   reportRecordingError: (): void => {
@@ -79,10 +80,12 @@ export const typeless = {
     onEvent<string>("nav:goto", callback),
   onHistoryUpdated: (callback: () => void) =>
     onEvent<null>("history:updated", () => callback()),
+  /** Fires after a save changes the provider base URL or API key. */
   onProviderChanged: (callback: () => void) =>
     onEvent<null>("provider:changed", () => callback()),
   listHistory: (): Promise<HistoryEntry[]> => invoke("list_history"),
   historyStats: (): Promise<HistoryStats> => invoke("history_stats"),
+  /** null when the provider is not OpenRouter. */
   getUsage: (): Promise<UsageResult | null> => invoke("get_usage"),
   clearHistory: (): Promise<HistoryEntry[]> => invoke("clear_history"),
   deleteHistoryEntry: (id: string): Promise<HistoryEntry[]> =>
@@ -112,8 +115,8 @@ export const typeless = {
     onEvent<LocalModelProgress>("local-model:progress", callback),
 };
 
-export type TypelessApi = typeof typeless;
+export type OpenPoodApi = typeof openpood;
 
-export function installTypelessBridge(): void {
-  window.typeless = typeless;
+export function installOpenPoodBridge(): void {
+  window.openpood = openpood;
 }

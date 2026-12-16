@@ -15,7 +15,7 @@ Out of scope until asked: OpenPud data migration.
 | `ARCHITECTURE.md` | System architecture map ([architecture.md](https://architecture.md/) template) |
 | `architechture/adr/NNNN-*.md` | ADRs — why a structural choice was made; add one when that choice changes |
 | `src/` | React 19 + TypeScript + Vite + Tailwind v4 + DaisyUI |
-| `src/lib/typeless.ts` | Sole frontend IPC façade — add/change invokes here first |
+| `src/lib/openpood.ts` | Sole frontend IPC façade — add/change invokes here first |
 | `src/types.d.ts` | Shared TS types mirrored by Rust serde shapes |
 | `src-tauri/src/commands/` | `#[tauri::command]` handlers |
 | `src-tauri/src/pipeline/` | STT → fillers → polish/translate → paste |
@@ -39,7 +39,7 @@ Prefer MSVC Rust on Windows (`rustup default stable-x86_64-pc-windows-msvc`). Do
 
 ## Conventions
 
-- **IPC**: Frontend talks only through `typeless`. New command → Rust handler + register in `lib.rs` + `typeless` method + types in `types.d.ts` when the shape is shared.
+- **IPC**: Frontend talks only through `openpood`. New command → Rust handler + register in `lib.rs` + `openpood` method + types in `types.d.ts` when the shape is shared.
 - **Settings**: `get_settings` redacts `apiKey` to `''` and sets `hasApiKey`. Never persist or log plaintext keys; use `crypto` helpers. `hasApiKey` is read-only from the UI.
 - **Secrets**: Treat API keys, history text, and clipboard contents as sensitive. No secrets in commits, logs, notifications, or error strings sent to the UI beyond generic failure copy.
 - **Windows**: Two labels — `widget` (always-on-top overlay) and `main` (dashboard, opened on demand). Capability windows list must stay in sync.
@@ -60,5 +60,5 @@ Prefer **`.agents/skills/`** (not `.claude/skills/`) as the skill root for this 
 ## Done when
 
 - Typecheck/build path for the touched side still works (`npm run typecheck` and/or `cargo check` in `src-tauri`).
-- IPC pairs stay aligned (`typeless` ↔ commands ↔ capabilities).
+- IPC pairs stay aligned (`openpood` ↔ commands ↔ capabilities).
 - No plaintext API key left in settings JSON, logs, or UI payloads.

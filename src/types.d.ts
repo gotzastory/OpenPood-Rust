@@ -1,4 +1,4 @@
-import type { UpdateStatus } from './lib/updateTypes';
+import type { OpenPoodApi } from './lib/openpood';
 
 export type SttEngine = "cloud" | "local";
 
@@ -176,61 +176,8 @@ export interface AppProfile {
   tone: PolishTone;
 }
 
-
-interface TypelessApi {
-  /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
-  cancelTranscription(requestId: string): Promise<void>;
-  reportRecordingError(): void;
-  getUpdateStatus(): Promise<UpdateStatus>;
-  checkForUpdates(): Promise<UpdateStatus>;
-  downloadUpdate(): Promise<UpdateStatus>;
-  installUpdate(): Promise<UpdateStatus>;
-  getWhatsNew(): Promise<{ version: string } | null>;
-  ackWhatsNew(version: string): Promise<void>;
-  onUpdateStatus(callback: (status: UpdateStatus) => void): () => void;
-  getSettings(): Promise<AppSettings>;
-  setSettings(partial: Partial<AppSettings>): Promise<AppSettings>;
-  fetchOpenRouterModels(): Promise<OpenRouterCatalog>;
-  testCloudConnection(request: TestCloudRequest): Promise<CloudTestResult>;
-  openMainWindow(route?: string): Promise<void>;
-  runTranscription(
-    requestId: string,
-    buffer: ArrayBuffer,
-    mimeType: string,
-    durationMs: number,
-    mode?: RecordingMode,
-  ): Promise<TranscribeResult>;
-  onToggleRecording(callback: (mode: RecordingMode) => void): () => void;
-  onCancelRecording(callback: () => void): () => void;
-  setRecordingState(state: WidgetState): void;
-  onNavigate(callback: (route: string) => void): () => void;
-  onHistoryUpdated(callback: () => void): () => void;
-  /** Fires after a save changes the provider base URL or API key. */
-  onProviderChanged(callback: () => void): () => void;
-  listHistory(): Promise<HistoryEntry[]>;
-  historyStats(): Promise<HistoryStats>;
-  /** null when the provider is not OpenRouter. */
-  getUsage(): Promise<UsageResult | null>;
-  clearHistory(): Promise<HistoryEntry[]>;
-  deleteHistoryEntry(id: string): Promise<HistoryEntry[]>;
-  listDictionary(): Promise<string[]>;
-  setDictionary(words: string[]): Promise<string[]>;
-  listCorrections(): Promise<CorrectionRule[]>;
-  setCorrections(rules: CorrectionRule[]): Promise<CorrectionRule[]>;
-  listAppProfiles(): Promise<AppProfile[]>;
-  upsertAppProfile(profile: AppProfile): Promise<AppProfile[]>;
-  deleteAppProfile(processName: string): Promise<AppProfile[]>;
-  listLocalModels(): Promise<LocalModelInfo[]>;
-  downloadLocalModel(modelId: string): Promise<LocalModelInfo>;
-  cancelLocalModelDownload(modelId: string): Promise<boolean>;
-  deleteLocalModel(modelId: string): Promise<void>;
-  unloadLocalModel(): Promise<boolean>;
-  getLocalRuntimeInfo(): Promise<LocalRuntimeInfo>;
-  onLocalModelProgress(callback: (progress: LocalModelProgress) => void): () => void;
-}
-
 declare global {
   interface Window {
-    typeless: TypelessApi;
+    openpood: OpenPoodApi;
   }
 }

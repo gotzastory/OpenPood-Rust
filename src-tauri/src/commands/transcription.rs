@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::app_state::{AppState, WidgetState};
-use crate::pipeline::{run_transcription as pipeline_run, PipelineServices, RecordingMode, TranscribeResult};
+use crate::pipeline::{fail, run_transcription as pipeline_run, PipelineServices, RecordingMode, TranscribeResult};
 use crate::runtime::{MAX_AUDIO_BYTES, MAX_RECORDING_SEC, MIN_RECORDING_MS, RECORDER_STOP_TIMEOUT_MS};
 use crate::runtime::hotkeys::set_escape_cancel;
 use crate::storage::settings::is_eleven_labs;
@@ -31,35 +31,17 @@ pub async fn run_transcription(
         || audio.is_empty()
         || audio.len() > MAX_AUDIO_BYTES
     {
-        return Ok(TranscribeResult {
-            ok: false,
-            text: None,
-            error: Some("invalid transcription payload".into()),
-            pasted: None,
-            polish_failed: None,
-        });
+        return Ok(fail("invalid transcription payload".into()));
     }
 
     let mode = mode.unwrap_or(RecordingMode::Dictate);
     let settings = state.settings.get();
     if mode == RecordingMode::Translate && is_eleven_labs(&settings) {
-        return Ok(TranscribeResult {
-            ok: false,
-            text: None,
-            error: Some(LlmError::message(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE).to_string()),
-            pasted: None,
-            polish_failed: None,
-        });
+        return Ok(fail(LlmError::message(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE).to_string()));
     }
 
     let Some(abort) = state.runs.begin(&request_id) else {
-        return Ok(TranscribeResult {
-            ok: false,
-            text: None,
-            error: Some("กำลังทำงาน กรุณารอสักครู่".into()),
-            pasted: None,
-            polish_failed: None,
-        });
+        return Ok(fail("กำลังทำงาน กรุณารอสักครู่".into()));
     };
     let services = PipelineServices {
         state: &state,

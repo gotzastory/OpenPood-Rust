@@ -271,7 +271,7 @@ fn cancelled() -> TranscribeResult {
     fail(crate::runtime::CANCELLED_MSG.into())
 }
 
-fn fail(err: String) -> TranscribeResult {
+pub(crate) fn fail(err: String) -> TranscribeResult {
     TranscribeResult {
         ok: false,
         text: None,

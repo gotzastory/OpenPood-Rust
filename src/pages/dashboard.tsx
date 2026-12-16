@@ -64,7 +64,7 @@ export function DashboardPage() {
         refreshKey: current.refreshKey + 1,
       }));
     };
-    const unsubscribe = window.typeless.onNavigate((route) => {
+    const unsubscribe = window.openpood.onNavigate((route) => {
       const nextHash = `#${route}`;
       if (location.hash === nextHash) showCurrentRoute();
       else location.hash = route;
@@ -131,7 +131,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     let active = true;
-    void resolvePendingWhatsNew(window.typeless).then((pending) => {
+    void resolvePendingWhatsNew(window.openpood).then((pending) => {
       if (active && pending) setWhatsNew(pending);
     });
     return () => {
@@ -237,7 +237,7 @@ export function DashboardPage() {
           version={whatsNew.version}
           notes={whatsNew.notes}
           onShown={() => {
-            void window.typeless.ackWhatsNew(whatsNew.version).catch(() => undefined);
+            void window.openpood.ackWhatsNew(whatsNew.version).catch(() => undefined);
           }}
           onClose={() => setWhatsNew(null)}
         />

@@ -116,19 +116,19 @@ export function UpdateNavItem({ collapsed = false }: UpdateNavItemProps) {
   const [bridgeError, setBridgeError] = useState("");
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.typeless?.getUpdateStatus !== "function") {
+    if (typeof window === "undefined" || typeof window.openpood?.getUpdateStatus !== "function") {
       return;
     }
     let active = true;
     let receivedEvent = false;
-    const unsubscribe = window.typeless.onUpdateStatus((next) => {
+    const unsubscribe = window.openpood.onUpdateStatus((next) => {
       receivedEvent = true;
       if (active) {
         setStatus(next);
         setBridgeError("");
       }
     });
-    void window.typeless
+    void window.openpood
       .getUpdateStatus()
       .then((next) => {
         if (active && !receivedEvent) setStatus(next);
@@ -161,9 +161,9 @@ export function UpdateNavItem({ collapsed = false }: UpdateNavItemProps) {
   const handleAction = () => {
     if (view.actionDisabled || !view.actionKind) return;
     if (view.actionKind === "download") {
-      void run(() => window.typeless.downloadUpdate());
+      void run(() => window.openpood.downloadUpdate());
     } else if (view.actionKind === "install") {
-      void run(() => window.typeless.installUpdate());
+      void run(() => window.openpood.installUpdate());
     }
   };
 

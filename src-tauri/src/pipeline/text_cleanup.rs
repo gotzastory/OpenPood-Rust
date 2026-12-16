@@ -60,22 +60,9 @@ struct ParsedToken<'a> {
 }
 
 fn split_edge_punct(raw: &str) -> (&str, &str, &str) {
-    let mut start = 0;
-    for (idx, ch) in raw.char_indices() {
-        if is_edge_punct(ch) {
-            start = idx + ch.len_utf8();
-        } else {
-            break;
-        }
-    }
-    let mut end = raw.len();
-    for (idx, ch) in raw[start..].char_indices().rev() {
-        if is_edge_punct(ch) {
-            end = start + idx;
-        } else {
-            break;
-        }
-    }
+    let rest = raw.trim_start_matches(is_edge_punct);
+    let start = raw.len() - rest.len();
+    let end = start + rest.trim_end_matches(is_edge_punct).len();
     (&raw[..start], &raw[start..end], &raw[end..])
 }
 
@@ -83,32 +70,30 @@ fn apply_space_delimited_mai_yamok(text: &str) -> String {
     let mut tokens: Vec<ParsedToken<'_>> = Vec::new();
     let mut word_indices: Vec<usize> = Vec::new();
 
+    let mut push_token = |start: usize, end: usize, is_ws: bool| {
+        let raw = &text[start..end];
+        let (prefix, core, suffix) = if is_ws {
+            ("", "", "")
+        } else {
+            word_indices.push(tokens.len());
+            split_edge_punct(raw)
+        };
+        tokens.push(ParsedToken {
+            raw,
+            is_ws,
+            prefix,
+            core,
+            suffix,
+        });
+    };
+
     let mut last = 0;
     let mut in_ws: Option<bool> = None;
     for (idx, ch) in text.char_indices() {
         let ws = ch.is_whitespace();
         if let Some(prev_ws) = in_ws {
             if prev_ws != ws {
-                let slice = &text[last..idx];
-                if prev_ws {
-                    tokens.push(ParsedToken {
-                        raw: slice,
-                        is_ws: true,
-                        prefix: "",
-                        core: "",
-                        suffix: "",
-                    });
-                } else {
-                    let (prefix, core, suffix) = split_edge_punct(slice);
-                    word_indices.push(tokens.len());
-                    tokens.push(ParsedToken {
-                        raw: slice,
-                        is_ws: false,
-                        prefix,
-                        core,
-                        suffix,
-                    });
-                }
+                push_token(last, idx, prev_ws);
                 last = idx;
                 in_ws = Some(ws);
             }
@@ -117,26 +102,7 @@ fn apply_space_delimited_mai_yamok(text: &str) -> String {
         }
     }
     if last < text.len() {
-        let slice = &text[last..];
-        if in_ws == Some(true) {
-            tokens.push(ParsedToken {
-                raw: slice,
-                is_ws: true,
-                prefix: "",
-                core: "",
-                suffix: "",
-            });
-        } else {
-            let (prefix, core, suffix) = split_edge_punct(slice);
-            word_indices.push(tokens.len());
-            tokens.push(ParsedToken {
-                raw: slice,
-                is_ws: false,
-                prefix,
-                core,
-                suffix,
-            });
-        }
+        push_token(last, text.len(), in_ws == Some(true));
     }
 
     let mut out = String::with_capacity(text.len());

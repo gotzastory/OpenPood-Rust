@@ -40,7 +40,7 @@ export function UsageNavItem({ collapsed = false, onExpandSidebar }: UsageNavIte
     // A provider switch can overlap a refresh; only the newest response counts.
     const request = ++latestRequest.current;
     setLoading(true);
-    void window.typeless.getUsage()
+    void window.openpood.getUsage()
       .catch((): UsageResult => ({ ok: false, error: "โหลด usage ไม่สำเร็จ" }))
       .then((next) => {
         if (request !== latestRequest.current) return;
@@ -51,7 +51,7 @@ export function UsageNavItem({ collapsed = false, onExpandSidebar }: UsageNavIte
   };
   useEffect(() => {
     load(false);
-    return window.typeless.onProviderChanged(() => load(true));
+    return window.openpood.onProviderChanged(() => load(true));
   }, []);
 
   if (!loading && result === null) return null;

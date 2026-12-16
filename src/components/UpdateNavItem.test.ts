@@ -80,7 +80,7 @@ describe("getSidebarUpdateView", () => {
 });
 
 describe("UpdateNavItem SSR", () => {
-  it("renders nothing when window.typeless is unavailable (initial null state)", () => {
+  it("renders nothing when window.openpood is unavailable (initial null state)", () => {
     const html = renderToStaticMarkup(createElement(UpdateNavItem, { collapsed: false }));
     expect(html).toBe("");
   });

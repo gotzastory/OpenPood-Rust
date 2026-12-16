@@ -1,11 +1,11 @@
-import { installTypelessBridge } from "../lib/typeless";
+import { installOpenPoodBridge } from "../lib/openpood";
 import "../styles/style.css";
 import "../types.d.ts";
 import { mountWidget } from "../runtime/widget";
 
-// Tauri has no preload script: expose the same window.typeless API the
+// Tauri has no preload script: expose the same window.openpood API the
 // Electron renderer uses, backed by Tauri invoke/listen.
-installTypelessBridge();
+installOpenPoodBridge();
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 

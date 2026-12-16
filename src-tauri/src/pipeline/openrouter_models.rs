@@ -13,8 +13,8 @@ use crate::pipeline::openrouter_usage::{is_openrouter_provider, OPENROUTER_API_B
 use crate::pipeline::provider::{provider_json, provider_json_with_limit};
 use crate::pipeline::transcribe::{is_openrouter_multimodal_audio_model, probe_transcription};
 use crate::runtime::{validate_api_base_url, CHAT_TIMEOUT_MS};
-use crate::storage::settings::{is_eleven_labs, AppSettings};
-use crate::storage::{ensure_store_dir, store_directory};
+use crate::storage::settings::{clean_api_key, is_eleven_labs, AppSettings};
+use crate::storage::{ensure_store_dir, store_directory, write_atomic};
 
 const CATALOG_CACHE_FILENAME: &str = "openrouter-catalog.json";
 
@@ -74,9 +74,7 @@ pub(crate) fn save_catalog_to_path(path: &Path, catalog: &OpenRouterCatalog) -> 
     to_persist.cached = None;
     let json = serde_json::to_string(&to_persist)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)
+    write_atomic(path, json.as_bytes())
 }
 
 pub(crate) fn get_cached_openrouter_catalog() -> Option<OpenRouterCatalog> {
@@ -120,6 +118,20 @@ pub struct CloudTestResult {
     pub chat_ok: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_detail: Option<String>,
+}
+
+impl CloudTestResult {
+    /// Rejected before STT or chat was probed.
+    fn failed(summary: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            summary: summary.into(),
+            stt_ok: None,
+            stt_detail: None,
+            chat_ok: None,
+            chat_detail: None,
+        }
+    }
 }
 
 fn has_modality(arch: Option<&Value>, key: &str, target: &str) -> bool {
@@ -215,43 +227,26 @@ pub(crate) fn merge_catalog_refresh(
     all_json: Option<&Value>,
     prior_cache: Option<&OpenRouterCatalog>,
 ) -> OpenRouterCatalog {
-    let parsed_stt = stt_json.map(|v| parse_openrouter_catalog(v, &Value::Null));
-    let (stt_models, stt_prompt_support) = match parsed_stt {
-        Some(fresh) => (fresh.stt_models, fresh.stt_prompt_support),
-        None => match prior_cache {
-            Some(cached) => (cached.stt_models.clone(), cached.stt_prompt_support.clone()),
-            None => (Vec::new(), BTreeMap::new()),
-        },
-    };
+    // Each half comes from its fresh response, else from the prior cache.
+    let fresh_stt = stt_json.map(|v| parse_openrouter_catalog(v, &Value::Null));
+    let (stt_models, stt_prompt_support) = fresh_stt
+        .as_ref()
+        .or(prior_cache)
+        .map(|c| (c.stt_models.clone(), c.stt_prompt_support.clone()))
+        .unwrap_or_default();
+
+    let fresh_all = all_json.map(|v| parse_openrouter_catalog(&Value::Null, v));
+    let (mut multimodal_audio_models, chat_models) = fresh_all
+        .as_ref()
+        .or(prior_cache)
+        .map(|c| (c.multimodal_audio_models.clone(), c.chat_models.clone()))
+        .unwrap_or_default();
 
     let stt_ids: HashSet<String> = stt_models
         .iter()
         .map(|m| m.id.to_ascii_lowercase())
         .collect();
-
-    let (multimodal_audio_models, chat_models) = match all_json {
-        Some(fresh_all) => {
-            let parsed_all = parse_openrouter_catalog(&Value::Null, fresh_all);
-            let multimodal = parsed_all
-                .multimodal_audio_models
-                .into_iter()
-                .filter(|m| !stt_ids.contains(&m.id.to_ascii_lowercase()))
-                .collect();
-            (multimodal, parsed_all.chat_models)
-        }
-        None => match prior_cache {
-            Some(cached) => {
-                let multimodal = cached
-                    .multimodal_audio_models
-                    .iter()
-                    .filter(|m| !stt_ids.contains(&m.id.to_ascii_lowercase()))
-                    .cloned()
-                    .collect();
-                (multimodal, cached.chat_models.clone())
-            }
-            None => (Vec::new(), Vec::new()),
-        },
-    };
+    multimodal_audio_models.retain(|m| !stt_ids.contains(&m.id.to_ascii_lowercase()));
 
     OpenRouterCatalog {
         stt_models,
@@ -352,30 +347,12 @@ pub async fn test_cloud_connection(
     test_chat: bool,
 ) -> CloudTestResult {
     if let Some(err) = validate_api_base_url(settings.api_base_url.trim()) {
-        return CloudTestResult {
-            ok: false,
-            summary: err.to_string(),
-            stt_ok: None,
-            stt_detail: None,
-            chat_ok: None,
-            chat_detail: None,
-        };
+        return CloudTestResult::failed(err);
     }
 
-    let api_key: String = settings
-        .api_key
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .collect();
+    let api_key = clean_api_key(&settings.api_key);
     if api_key.is_empty() {
-        return CloudTestResult {
-            ok: false,
-            summary: "ยังไม่ได้ใส่ API Key — กรุณากรอก API Key ก่อนทดสอบ".into(),
-            stt_ok: None,
-            stt_detail: None,
-            chat_ok: None,
-            chat_detail: None,
-        };
+        return CloudTestResult::failed("ยังไม่ได้ใส่ API Key — กรุณากรอก API Key ก่อนทดสอบ");
     }
 
     let mut clean_settings = settings.clone();
@@ -389,14 +366,7 @@ pub async fn test_cloud_connection(
             .bearer_auth(&clean_settings.api_key)
             .header("Accept", "application/json");
         if let Err(err) = provider_json(key_req, "OpenRouter Key API", CHAT_TIMEOUT_MS, &abort).await {
-            return CloudTestResult {
-                ok: false,
-                summary: format!("ตรวจสอบ API Key ไม่ผ่าน: {err}"),
-                stt_ok: None,
-                stt_detail: None,
-                chat_ok: None,
-                chat_detail: None,
-            };
+            return CloudTestResult::failed(format!("ตรวจสอบ API Key ไม่ผ่าน: {err}"));
         }
     }
 

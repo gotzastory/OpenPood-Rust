@@ -78,8 +78,8 @@ export function HistoryPage({ onQuickFix }: { onQuickFix?: (text: string) => voi
       const sequence = ++loadSequence;
       try {
         const [nextEntries, nextStats] = await Promise.all([
-          window.typeless.listHistory(),
-          window.typeless.historyStats().catch(() => null),
+          window.openpood.listHistory(),
+          window.openpood.historyStats().catch(() => null),
         ]);
         if (!active || sequence !== loadSequence) return;
         setEntries(nextEntries);
@@ -91,11 +91,11 @@ export function HistoryPage({ onQuickFix }: { onQuickFix?: (text: string) => voi
       }
     };
 
-    const unsubscribe = window.typeless.onHistoryUpdated(() => {
+    const unsubscribe = window.openpood.onHistoryUpdated(() => {
       void loadHistory();
     });
     void loadHistory();
-    void window.typeless.getSettings().then((settings) => {
+    void window.openpood.getSettings().then((settings) => {
       if (!active) return;
       setSaveHistory(settings.saveHistory);
       setHotkey(settings.hotkey);
@@ -117,7 +117,7 @@ export function HistoryPage({ onQuickFix }: { onQuickFix?: (text: string) => voi
   const clearHistory = async () => {
     setConfirmBusy(true);
     try {
-      setEntries(await window.typeless.clearHistory());
+      setEntries(await window.openpood.clearHistory());
       setHistoryUnreadable(false);
       setPage(0);
       setQuery("");
@@ -135,7 +135,7 @@ export function HistoryPage({ onQuickFix }: { onQuickFix?: (text: string) => voi
   const deleteEntry = async (entry: HistoryEntry) => {
     setConfirmBusy(true);
     try {
-      setEntries(await window.typeless.deleteHistoryEntry(entry.id));
+      setEntries(await window.openpood.deleteHistoryEntry(entry.id));
       if (copiedId === entry.id) setCopiedId(null);
       setConfirmAction(null);
       showStatus("ลบรายการแล้ว");

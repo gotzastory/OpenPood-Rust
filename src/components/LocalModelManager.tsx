@@ -220,8 +220,8 @@ export function LocalModelManager({
   const refresh = useCallback(async () => {
     try {
       const [nextModels, nextRuntime] = await Promise.all([
-        window.typeless.listLocalModels(),
-        window.typeless.getLocalRuntimeInfo(),
+        window.openpood.listLocalModels(),
+        window.openpood.getLocalRuntimeInfo(),
       ]);
       setModels(nextModels);
       setRuntimeInfo(nextRuntime);
@@ -235,7 +235,7 @@ export function LocalModelManager({
   useEffect(() => {
     let active = true;
     void refresh();
-    const unlisten = window.typeless.onLocalModelProgress((ev) => {
+    const unlisten = window.openpood.onLocalModelProgress((ev) => {
       if (!active) return;
       if (ev.state === "ready" || ev.state === "cancelled") {
         setProgressById((current) => {
@@ -269,7 +269,7 @@ export function LocalModelManager({
       },
     }));
     try {
-      await window.typeless.downloadLocalModel(model.id);
+      await window.openpood.downloadLocalModel(model.id);
       setProgressById((current) => {
         const next = { ...current };
         delete next[model.id];
@@ -307,7 +307,7 @@ export function LocalModelManager({
   const cancelDownload = async (modelId: string) => {
     setBusyActionId(modelId);
     try {
-      await window.typeless.cancelLocalModelDownload(modelId);
+      await window.openpood.cancelLocalModelDownload(modelId);
     } finally {
       setBusyActionId((current) => (current === modelId ? null : current));
     }
@@ -316,7 +316,7 @@ export function LocalModelManager({
   const executeDeleteModel = async (model: LocalModelInfo) => {
     setBusyActionId(model.id);
     try {
-      await window.typeless.deleteLocalModel(model.id);
+      await window.openpood.deleteLocalModel(model.id);
       setPendingDelete((current) => (current?.id === model.id ? null : current));
       setProgressById((current) => {
         const next = { ...current };

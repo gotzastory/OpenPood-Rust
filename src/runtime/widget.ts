@@ -65,7 +65,7 @@ export function mountWidget(root: HTMLElement) {
     ++session;
     stopWave();
     setState('idle');
-    window.typeless.reportRecordingError();
+    window.openpood.reportRecordingError();
   });
   let state: RecorderState = "idle";
   let rafId = 0;
@@ -85,7 +85,7 @@ export function mountWidget(root: HTMLElement) {
     state = next;
     pillWrap.dataset.state = next;
     // Main grabs Escape during setup, recording, and processing.
-    window.typeless.setRecordingState(next);
+    window.openpood.setRecordingState(next);
   }
 
   function drawLiveBars() {
@@ -118,7 +118,7 @@ export function mountWidget(root: HTMLElement) {
       setState('starting');
       // Inside the try: if this IPC call rejects, we still reach the catch's
       // setState("idle") instead of wedging the pill.
-      const settings = await window.typeless.getSettings();
+      const settings = await window.openpood.getSettings();
       if (currentSession !== session) return;
       playSound = settings.playSound;
       sttEngine = settings.sttEngine ?? 'cloud';
@@ -156,7 +156,7 @@ export function mountWidget(root: HTMLElement) {
       recorder.cancel();
       stopWave();
       setState("idle");
-      window.typeless.reportRecordingError();
+      window.openpood.reportRecordingError();
     }
   }
 
@@ -208,14 +208,14 @@ export function mountWidget(root: HTMLElement) {
           payloadMime = mimeType.split(';')[0]?.trim() || 'audio/webm';
         }
       }
-      const result = await window.typeless.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
+      const result = await window.openpood.runTranscription(requestId, payloadBuffer, payloadMime, durationMs, mode);
       if (currentSession === session && result?.polishFailed) {
         showSkippedHint("เกลาข้อความไม่สำเร็จ ใช้ข้อความดิบ", 2000);
       }
     } catch {
       if (currentSession === session) {
         recorder.cancel();
-        window.typeless.reportRecordingError();
+        window.openpood.reportRecordingError();
       }
     } finally {
       // Cast: TS narrowed `state` to "recording" at the top of the function
@@ -232,7 +232,7 @@ export function mountWidget(root: HTMLElement) {
     stopWave();
     recorder.cancel();
     if (processing) {
-      void window.typeless.cancelTranscription(processingRequestId).catch(() => undefined).finally(() => {
+      void window.openpood.cancelTranscription(processingRequestId).catch(() => undefined).finally(() => {
         if (session === currentSession) setState('idle');
       });
     } else setState("idle");
@@ -247,8 +247,8 @@ export function mountWidget(root: HTMLElement) {
     }
   }
 
-  const unsubscribeToggle = window.typeless.onToggleRecording(toggleFromHotkey);
-  const unsubscribeCancel = window.typeless.onCancelRecording(cancelRecording);
+  const unsubscribeToggle = window.openpood.onToggleRecording(toggleFromHotkey);
+  const unsubscribeCancel = window.openpood.onCancelRecording(cancelRecording);
   window.addEventListener('beforeunload', () => {
     ++session;
     stopWave();

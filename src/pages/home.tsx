@@ -71,7 +71,7 @@ export function HomePage() {
     let loadSequence = 0;
     const refreshHistory = () => {
       const sequence = ++loadSequence;
-      return Promise.all([window.typeless.historyStats(), window.typeless.listHistory()]).then(
+      return Promise.all([window.openpood.historyStats(), window.openpood.listHistory()]).then(
         ([nextStats, nextHistory]) => {
           if (!active || sequence !== loadSequence) return;
           setStats(nextStats);
@@ -79,10 +79,10 @@ export function HomePage() {
         },
       );
     };
-    const unsubscribe = window.typeless.onHistoryUpdated(() => {
+    const unsubscribe = window.openpood.onHistoryUpdated(() => {
       void refreshHistory().catch(() => { if (active) setLoadError(true); });
     });
-    void Promise.all([window.typeless.getSettings(), refreshHistory()])
+    void Promise.all([window.openpood.getSettings(), refreshHistory()])
       .then(([nextSettings]) => {
         if (active) setSettings(nextSettings);
       })
@@ -99,7 +99,7 @@ export function HomePage() {
   }, []);
 
   const saveHotkey = async (key: HotkeySettingsKey, hotkey: string) => {
-    const nextSettings = await window.typeless.setSettings({ [key]: hotkey });
+    const nextSettings = await window.openpood.setSettings({ [key]: hotkey });
     setSettings(nextSettings);
   };
 

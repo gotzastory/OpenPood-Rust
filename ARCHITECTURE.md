@@ -33,7 +33,6 @@ OpenPood-Rust/
 ├── .agents/skills/             # Canonical agent skills, incl. verify-openpood, verify-cancel-paste
 ├── .github/workflows/          # ci.yml, release.yml
 ├── release-notes/              # One vX.Y.Z.md per release; shown in the What's New dialog
-├── scripts/                    # Logo helper scripts (Python)
 ├── public/                     # Static assets
 ├── index.html                  # Single HTML entry for every window
 ├── package.json                # Frontend scripts and dependencies
@@ -42,7 +41,7 @@ OpenPood-Rust/
 │   ├── app/                    # main.ts (picks the surface), shell.tsx (mounts the dashboard)
 │   ├── pages/                  # home, history, dictionary, apps, settings, onboarding, dashboard
 │   ├── components/             # Shared UI components
-│   ├── lib/                    # Pure helpers, config, and typeless.ts (IPC facade)
+│   ├── lib/                    # Pure helpers, config, and openpood.ts (IPC facade)
 │   ├── runtime/                # widget.ts, recorder.ts (audio capture)
 │   ├── styles/                 # CSS per surface
 │   └── types.d.ts              # Shared types, mirrored by Rust serde structs
@@ -73,7 +72,7 @@ flowchart LR
   subgraph FE["Frontend (WebView2)"]
     widget["widget window<br/>runtime/widget.ts"]
     main["main window<br/>pages/*"]
-    ipc["lib/typeless.ts"]
+    ipc["lib/openpood.ts"]
     widget --> ipc
     main --> ipc
   end
@@ -119,7 +118,7 @@ React 19, TypeScript, Vite, Tailwind CSS v4, DaisyUI.
 
 | Module | Owns |
 |---|---|
-| `src/lib/typeless.ts` | The only app IPC facade. Exposed as `window.typeless` by `installTypelessBridge` |
+| `src/lib/openpood.ts` | The only app IPC facade. Exposed as `window.openpood` by `installOpenPoodBridge` |
 | `src/runtime/recorder.ts` | `MicRecorder`, silence check (`isSilentRecording`), WAV encoding (`encodeWav16kMono`) |
 | `src/runtime/widget.ts` | Recording state machine and the transcription call |
 | `src/pages/dashboard.tsx` | Hash routing, sidebar, theme, What's New dialog |
@@ -313,7 +312,7 @@ Migration map:
 
 ### 6.2 Boundaries
 
-- **BLOCK: one IPC facade.** Pages and components use `window.typeless`. A new command needs four matching parts: the Rust handler, registration in `lib.rs`, a `typeless.ts` method, and types in `types.d.ts`. See [ADR 0001](architechture/adr/0001-brownfield-ipc-typeless.md).
+- **BLOCK: one IPC facade.** Pages and components use `window.openpood`. A new command needs four matching parts: the Rust handler, registration in `lib.rs`, an `openpood.ts` method, and types in `types.d.ts`. See [ADR 0001](architechture/adr/0001-brownfield-ipc-typeless.md).
 - **BLOCK: least privilege.** A new plugin or window API used by the frontend needs a permission in `capabilities/`, only for the window that needs it.
 - **WARN: thin commands.** Handlers validate and delegate.
 - **WARN: one source for limits.** Limits live in `runtime/mod.rs`. Change `src/lib/runtimeConfig.ts` in the same PR when the value exists in both.
@@ -414,7 +413,7 @@ Where to start:
 
 | Task | Open first |
 |---|---|
-| Add or change a command | `src/lib/typeless.ts`, the matching file in `commands/`, `lib.rs` |
+| Add or change a command | `src/lib/openpood.ts`, the matching file in `commands/`, `lib.rs` |
 | Change the order of processing | `pipeline/mod.rs` |
 | Add a cloud provider | `pipeline/transcribe.rs`, `pipeline/llm.rs`, `src/lib/transcriptionModels.ts` |
 | Add a local model | `models/catalog.rs`, `models/engine.rs` |

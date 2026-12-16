@@ -102,7 +102,7 @@ export function OnboardingPage() {
 
   useEffect(() => {
     let active = true;
-    void window.typeless
+    void window.openpood
       .getSettings()
       .then((existing) => {
         if (!active) return;
@@ -218,13 +218,13 @@ export function OnboardingPage() {
   };
 
   const finish = async (
-    settings: Parameters<typeof window.typeless.setSettings>[0],
+    settings: Parameters<typeof window.openpood.setSettings>[0],
     complete = true,
   ) => {
     setSaving(true);
     setSaveError("");
     try {
-      const saved = await window.typeless.setSettings(settings);
+      const saved = await window.openpood.setSettings(settings);
       if (complete) {
         // Issue #6: also leave ?surface=onboarding, or main.ts reopens step 1.
         goToDashboardAfterOnboarding();

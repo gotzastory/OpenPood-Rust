@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::pipeline::provider::provider_json;
 use crate::runtime::CHAT_TIMEOUT_MS;
-use crate::storage::settings::AppSettings;
+use crate::storage::settings::{clean_api_key, AppSettings};
 
 pub const OPENROUTER_API_BASE: &str = "https://openrouter.ai/api/v1";
 
@@ -86,11 +86,7 @@ pub async fn get_openrouter_usage(http: &Client, settings: &AppSettings) -> Opti
         return None;
     }
     // Copy-paste often leaves whitespace / invisible controls that OpenRouter rejects as 401.
-    let api_key: String = settings
-        .api_key
-        .chars()
-        .filter(|c| !c.is_whitespace() && !c.is_control())
-        .collect();
+    let api_key = clean_api_key(&settings.api_key);
     if api_key.is_empty() {
         return Some(UsageResult::failure(
             "ยังไม่ได้ตั้งค่า API key ในหน้า Settings",

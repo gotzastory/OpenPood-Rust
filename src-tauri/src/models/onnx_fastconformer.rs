@@ -445,27 +445,6 @@ pub(crate) fn tdt_step_transition(
     }
 }
 
-/// Pure Greedy CTC token decoder (for auxiliary CTC heads sharing the same vocab/blank_id).
-#[allow(dead_code)]
-pub(crate) fn decode_ctc_token_ids(
-    logits: &[f32],
-    num_steps: usize,
-    vocab_plus_blank: usize,
-    blank_id: usize,
-) -> Vec<usize> {
-    let mut tokens = Vec::new();
-    let mut prev: Option<usize> = None;
-    for step in 0..num_steps {
-        let slice = &logits[step * vocab_plus_blank..(step + 1) * vocab_plus_blank];
-        let best = argmax(slice);
-        if best != blank_id && prev != Some(best) {
-            tokens.push(best);
-        }
-        prev = Some(best);
-    }
-    tokens
-}
-
 fn argmax(values: &[f32]) -> usize {
     let mut best_idx = 0usize;
     let mut best_val = f32::NEG_INFINITY;
@@ -947,15 +926,6 @@ mod tests {
                 next_emitted_at_t: 0,
             }
         );
-
-        // Auxiliary CTC greedy decode collapses repeats and drops blank (id=4).
-        let seq = [4, 1, 1, 2, 4, 2, 3, 4];
-        let vocab_plus_blank = 5;
-        let mut logits = vec![-1.0f32; seq.len() * vocab_plus_blank];
-        for (t, &tok) in seq.iter().enumerate() {
-            logits[t * vocab_plus_blank + tok] = 3.0;
-        }
-        assert_eq!(decode_ctc_token_ids(&logits, seq.len(), vocab_plus_blank, 4), vec![1, 2, 2, 3]);
     }
 
     #[test]

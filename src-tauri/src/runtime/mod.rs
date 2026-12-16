@@ -58,7 +58,6 @@ pub fn tauri_accelerator(electron_style: &str) -> String {
     electron_style
         .replace("Control+", "Ctrl+")
         .replace("Command+", "Cmd+")
-        .replace("Super+", "Super+")
         .replace("Meta+", "Super+")
         .replace("Option+", "Alt+")
 }
