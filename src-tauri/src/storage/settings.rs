@@ -488,39 +488,6 @@ pub fn is_gemini(settings: &AppSettings) -> bool {
         .eq(runtime::GEMINI_API_BASE)
 }
 
-impl From<AppSettings> for RendererSettings {
-    fn from(s: AppSettings) -> Self {
-        RendererSettings {
-            api_key: String::new(),
-            has_api_key: !s.api_key.is_empty(),
-            api_base_url: s.api_base_url,
-            model: s.model,
-            hotkey: s.hotkey,
-            language: s.language,
-            mic_device_id: s.mic_device_id,
-            launch_at_startup: s.launch_at_startup,
-            play_sound: s.play_sound,
-            max_duration_sec: s.max_duration_sec,
-            onboarding_completed: s.onboarding_completed,
-            strip_fillers_enabled: s.strip_fillers_enabled,
-            thai_mai_yamok_enabled: s.thai_mai_yamok_enabled,
-            allow_question_mark: s.allow_question_mark,
-            ai_polish_enabled: s.ai_polish_enabled,
-            polish_custom_rules: s.polish_custom_rules,
-            chat_model: s.chat_model,
-            raw_dictate_hotkey: s.raw_dictate_hotkey,
-            translate_hotkey: s.translate_hotkey,
-            translate_target_lang: s.translate_target_lang,
-            save_history: s.save_history,
-            stt_engine: s.stt_engine,
-            local_model_id: s.local_model_id,
-            local_compute_device: s.local_compute_device,
-            local_idle_unload_sec: s.local_idle_unload_sec,
-            cloud_api_enabled: s.cloud_api_enabled,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::default_stored;
