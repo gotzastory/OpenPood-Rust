@@ -30,6 +30,18 @@ pub enum LoadOutcome<T> {
     Failed,
 }
 
+impl<T> LoadOutcome<T> {
+    /// `(data, corrupt backup to warn about, persist_blocked)`
+    pub fn or_default(self, default: impl FnOnce() -> T) -> (T, Option<String>, bool) {
+        match self {
+            Self::Loaded(data) => (data, None, false),
+            Self::Missing => (default(), None, false),
+            Self::CorruptBackup { backup_path } => (default(), Some(backup_path), false),
+            Self::Failed => (default(), None, true),
+        }
+    }
+}
+
 pub fn load_json_or_backup<T: serde::de::DeserializeOwned>(
     path: &Path,
     backup_prefix: &str,

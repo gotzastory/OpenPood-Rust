@@ -98,71 +98,27 @@ pub fn normalize_process_name(raw: &str) -> String {
 }
 
 pub fn default_profiles() -> Vec<AppProfile> {
-    vec![
-        AppProfile {
-            process_name: "outlook".into(),
-            display_name: "Outlook".into(),
-            category: AppCategory::Email,
-            polish_enabled: true,
-            tone: PolishTone::Formal,
-        },
-        AppProfile {
-            process_name: "olk".into(),
-            display_name: "Outlook (New)".into(),
-            category: AppCategory::Email,
-            polish_enabled: true,
-            tone: PolishTone::Formal,
-        },
-        AppProfile {
-            process_name: "line".into(),
-            display_name: "LINE".into(),
-            category: AppCategory::Chat,
-            polish_enabled: true,
-            tone: PolishTone::Casual,
-        },
-        AppProfile {
-            process_name: "discord".into(),
-            display_name: "Discord".into(),
-            category: AppCategory::Chat,
-            polish_enabled: true,
-            tone: PolishTone::Casual,
-        },
-        AppProfile {
-            process_name: "slack".into(),
-            display_name: "Slack".into(),
-            category: AppCategory::Chat,
-            polish_enabled: true,
-            tone: PolishTone::Default,
-        },
-        AppProfile {
-            process_name: "code".into(),
-            display_name: "VS Code".into(),
-            category: AppCategory::Code,
-            polish_enabled: true,
-            tone: PolishTone::Concise,
-        },
-        AppProfile {
-            process_name: "windowsterminal".into(),
-            display_name: "Windows Terminal".into(),
-            category: AppCategory::Code,
-            polish_enabled: false,
-            tone: PolishTone::Concise,
-        },
-        AppProfile {
-            process_name: "winword".into(),
-            display_name: "Microsoft Word".into(),
-            category: AppCategory::Docs,
-            polish_enabled: true,
-            tone: PolishTone::Formal,
-        },
-        AppProfile {
-            process_name: "notion".into(),
-            display_name: "Notion".into(),
-            category: AppCategory::Docs,
-            polish_enabled: true,
-            tone: PolishTone::Default,
-        },
+    use AppCategory::{Chat, Code, Docs, Email};
+    use PolishTone::{Casual, Concise, Default, Formal};
+    [
+        ("outlook", "Outlook", Email, true, Formal),
+        ("olk", "Outlook (New)", Email, true, Formal),
+        ("line", "LINE", Chat, true, Casual),
+        ("discord", "Discord", Chat, true, Casual),
+        ("slack", "Slack", Chat, true, Default),
+        ("code", "VS Code", Code, true, Concise),
+        ("windowsterminal", "Windows Terminal", Code, false, Concise),
+        ("winword", "Microsoft Word", Docs, true, Formal),
+        ("notion", "Notion", Docs, true, Default),
     ]
+    .map(|(process_name, display_name, category, polish_enabled, tone)| AppProfile {
+        process_name: process_name.into(),
+        display_name: display_name.into(),
+        category,
+        polish_enabled,
+        tone,
+    })
+    .into()
 }
 
 fn infer_category(process_name: &str) -> AppCategory {
@@ -196,30 +152,11 @@ impl AppProfilesStore {
 
     fn load_from(path: PathBuf) -> Self {
         let (data, load_warning, persist_blocked) =
-            match super::load_json_or_backup::<AppProfilesFile>(&path, "app-profiles.json") {
-                super::LoadOutcome::Loaded(d) => (d, None, false),
-                super::LoadOutcome::Missing => (
-                    AppProfilesFile {
-                        profiles: default_profiles(),
-                    },
-                    None,
-                    false,
-                ),
-                super::LoadOutcome::CorruptBackup { backup_path } => (
-                    AppProfilesFile {
-                        profiles: default_profiles(),
-                    },
-                    Some(backup_path),
-                    false,
-                ),
-                super::LoadOutcome::Failed => (
-                    AppProfilesFile {
-                        profiles: default_profiles(),
-                    },
-                    None,
-                    true,
-                ),
-            };
+            super::load_json_or_backup::<AppProfilesFile>(&path, "app-profiles.json").or_default(
+                || AppProfilesFile {
+                    profiles: default_profiles(),
+                },
+            );
         Self {
             path,
             data: RwLock::new(data),
@@ -311,8 +248,7 @@ impl AppProfilesStore {
         }
         ResolvedAppContext {
             category: infer_category(&key),
-            polish_enabled: true,
-            tone: PolishTone::Default,
+            ..Default::default()
         }
     }
 }

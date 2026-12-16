@@ -70,14 +70,17 @@ fn build_matchers(rules: &[CorrectionRule]) -> Vec<CorrectionMatcher> {
         })
         .collect();
 
-    for (order, from, to, space_between) in &valid_rules {
+    // An explicit rule always gets a matcher; a normalized variant only when its key is still free.
+    let mut push = |order: usize, from: &str, to: &str, space_between: bool, explicit: bool| {
         let is_ascii = from.is_ascii();
         let key = if is_ascii {
             format!("a:{}", from.to_ascii_lowercase())
         } else {
             format!("u:{from}")
         };
-        explicit_keys.insert(key);
+        if !explicit_keys.insert(key) && !explicit {
+            return;
+        }
         let pattern_chars: Vec<char> = from.chars().collect();
         let pattern_lower = if is_ascii {
             pattern_chars.iter().map(|c| c.to_ascii_lowercase()).collect()
@@ -87,44 +90,23 @@ fn build_matchers(rules: &[CorrectionRule]) -> Vec<CorrectionMatcher> {
         matchers.push(CorrectionMatcher {
             pattern_chars,
             pattern_lower,
-            to: to.clone(),
-            space_between: *space_between,
+            to: to.to_string(),
+            space_between,
             is_ascii,
-            explicit: true,
-            order: *order,
+            explicit,
+            order,
         });
+    };
+
+    for (order, from, to, space_between) in &valid_rules {
+        push(*order, from, to, *space_between, true);
     }
 
     for (order, from, to, space_between) in &valid_rules {
         let normalized = normalize_thai_spacing(from);
-        if normalized.is_empty() || normalized == *from {
-            continue;
+        if !normalized.is_empty() && normalized != *from {
+            push(*order, &normalized, to, *space_between, false);
         }
-        let is_ascii = normalized.is_ascii();
-        let key = if is_ascii {
-            format!("a:{}", normalized.to_ascii_lowercase())
-        } else {
-            format!("u:{normalized}")
-        };
-        if explicit_keys.contains(&key) {
-            continue;
-        }
-        explicit_keys.insert(key);
-        let pattern_chars: Vec<char> = normalized.chars().collect();
-        let pattern_lower = if is_ascii {
-            pattern_chars.iter().map(|c| c.to_ascii_lowercase()).collect()
-        } else {
-            pattern_chars.clone()
-        };
-        matchers.push(CorrectionMatcher {
-            pattern_chars,
-            pattern_lower,
-            to: to.clone(),
-            space_between: *space_between,
-            is_ascii,
-            explicit: false,
-            order: *order,
-        });
     }
 
     matchers.sort_by(|a, b| {

@@ -231,14 +231,8 @@ impl SettingsStore {
 
     pub fn load_from(path: PathBuf) -> Self {
         let (stored, load_warning, persist_blocked) =
-            match super::load_json_or_backup::<StoredSettings>(&path, "config.json") {
-                super::LoadOutcome::Loaded(s) => (s, None, false),
-                super::LoadOutcome::Missing => (default_stored(), None, false),
-                super::LoadOutcome::CorruptBackup { backup_path } => {
-                    (default_stored(), Some(backup_path), false)
-                }
-                super::LoadOutcome::Failed => (default_stored(), None, true),
-            };
+            super::load_json_or_backup::<StoredSettings>(&path, "config.json")
+                .or_default(default_stored);
         let store = Self {
             path,
             stored: RwLock::new(stored),
