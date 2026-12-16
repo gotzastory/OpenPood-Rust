@@ -5,7 +5,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
 use serde_json::Value;
 
-use crate::runtime::MAX_RESPONSE_BYTES;
+use crate::runtime::{CANCELLED_MSG, MAX_RESPONSE_BYTES};
 
 #[derive(Debug)]
 pub struct ProviderRequestError {
@@ -154,25 +154,24 @@ pub async fn provider_json(
     provider_json_with_limit(request, label, timeout_ms, abort, MAX_RESPONSE_BYTES).await
 }
 
-pub async fn provider_json_with_limit(
+async fn wait_for_abort(abort: &AtomicBool) {
+    while !abort.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn send_and_read_json(
     request: RequestBuilder,
     label: &str,
     timeout_ms: u64,
-    abort: &AtomicBool,
     max_bytes: usize,
 ) -> Result<Value, ProviderRequestError> {
-    if abort.load(Ordering::SeqCst) {
-        return Err(ProviderRequestError::new("ยกเลิกการทำงานแล้ว"));
-    }
-
     let response = request
         .timeout(Duration::from_millis(timeout_ms))
         .send()
         .await
         .map_err(|err| {
-            if abort.load(Ordering::SeqCst) {
-                ProviderRequestError::new("ยกเลิกการทำงานแล้ว")
-            } else if err.is_timeout() {
+            if err.is_timeout() {
                 ProviderRequestError::new(format!("{label} หมดเวลา — ลองใหม่อีกครั้ง"))
             } else {
                 ProviderRequestError::new(format!(
@@ -207,6 +206,24 @@ pub async fn provider_json_with_limit(
     serde_json::from_slice(&bytes).map_err(|_| {
         ProviderRequestError::new(format!("{label} ส่งผลลัพธ์ไม่ถูกต้อง — ลองใหม่อีกครั้ง"))
     })
+}
+
+pub async fn provider_json_with_limit(
+    request: RequestBuilder,
+    label: &str,
+    timeout_ms: u64,
+    abort: &AtomicBool,
+    max_bytes: usize,
+) -> Result<Value, ProviderRequestError> {
+    if abort.load(Ordering::SeqCst) {
+        return Err(ProviderRequestError::new(CANCELLED_MSG));
+    }
+
+    tokio::select! {
+        biased;
+        _ = wait_for_abort(abort) => Err(ProviderRequestError::new(CANCELLED_MSG)),
+        res = send_and_read_json(request, label, timeout_ms, max_bytes) => res,
+    }
 }
 
 pub fn response_text(value: Option<&Value>, label: &str) -> Result<String, ProviderRequestError> {
@@ -251,5 +268,95 @@ mod tests {
         let detail = extract_provider_error_detail(long.as_bytes()).expect("detail");
         assert!(detail.ends_with('…'));
         assert!(detail.chars().count() <= 221);
+    }
+
+    async fn assert_aborts_stalled_request(response_prefix: Option<&'static str>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut req_buf = Vec::new();
+            let mut tmp = [0u8; 256];
+            loop {
+                let n = socket.read(&mut tmp).await.expect("read req");
+                if n == 0 {
+                    break;
+                }
+                req_buf.extend_from_slice(&tmp[..n]);
+                if req_buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            if let Some(prefix) = response_prefix {
+                socket.write_all(prefix.as_bytes()).await.expect("write prefix");
+                socket.flush().await.expect("flush prefix");
+            }
+            let _ = ready_tx.send(());
+
+            let mut sink = [0u8; 64];
+            let closed = tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    match socket.read(&mut sink).await {
+                        Ok(0) | Err(_) => return true,
+                        Ok(_) => {}
+                    }
+                }
+            })
+            .await
+            .unwrap_or(false);
+            assert!(closed, "server must observe socket close after abort");
+        });
+
+        let abort = Arc::new(AtomicBool::new(false));
+        let abort_trigger = Arc::clone(&abort);
+        let trigger = tokio::spawn(async move {
+            let _ = ready_rx.await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let at = Instant::now();
+            abort_trigger.store(true, Ordering::SeqCst);
+            at
+        });
+
+        let client = super::http_client();
+        let url = format!("http://{addr}/v1/test");
+        let res = super::provider_json_with_limit(client.get(url), "Test", 30_000, &abort, 1024).await;
+        let abort_at = trigger.await.expect("trigger join");
+        let err = res.expect_err("must abort");
+        assert!(crate::runtime::is_cancelled(&err.to_string()), "got: {err}");
+        assert!(
+            abort_at.elapsed() < Duration::from_secs(1),
+            "abort took too long: {:?}",
+            abort_at.elapsed()
+        );
+        server.await.expect("server join");
+    }
+
+    #[tokio::test]
+    async fn aborts_immediately_when_server_stalls_before_headers() {
+        assert_aborts_stalled_request(None).await;
+    }
+
+    #[tokio::test]
+    async fn aborts_immediately_when_server_stalls_mid_200_body() {
+        assert_aborts_stalled_request(Some(
+            "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n{\"partial\":",
+        ))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn aborts_immediately_when_server_stalls_mid_500_body() {
+        assert_aborts_stalled_request(Some(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 1000\r\nContent-Type: application/json\r\n\r\n{\"error\":",
+        ))
+        .await;
     }
 }
