@@ -39,33 +39,18 @@ pub const GEMINI_API_BASE: &str = "https://generativelanguage.googleapis.com/v1b
 
 pub const ALLOWED_ROUTES: &[&str] = &["/", "/history", "/dictionary", "/apps", "/settings", "/onboarding"];
 
-pub fn is_loopback_host(host: &str) -> bool {
-    host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
-}
-
-fn parse_scheme_host(raw: &str) -> Option<(&str, &str)> {
-    let (scheme, rest) = raw
-        .strip_prefix("https://")
-        .map(|r| ("https", r))
-        .or_else(|| raw.strip_prefix("http://").map(|r| ("http", r)))?;
-    let host = rest.split(['/', '?', '#']).next()?.trim();
-    if host.is_empty() {
-        return None;
-    }
-    Some((scheme, host))
-}
-
 pub fn validate_api_base_url(raw: &str) -> Option<&'static str> {
-    let Some((scheme, host)) = parse_scheme_host(raw) else {
+    let Ok(parsed) = url::Url::parse(raw) else {
         return Some("API Base URL ไม่ใช่ URL ที่ถูกต้อง");
     };
-    if scheme == "https" {
-        return None;
+    match (parsed.scheme(), parsed.host_str()) {
+        ("https", Some(_)) => None,
+        ("http", Some("localhost" | "127.0.0.1" | "[::1]")) => None,
+        ("http", Some(_)) => {
+            Some("API Base URL ต้องเป็น https:// (อนุญาต http:// เฉพาะ localhost)")
+        }
+        _ => Some("API Base URL ไม่ใช่ URL ที่ถูกต้อง"),
     }
-    if scheme == "http" && is_loopback_host(host) {
-        return None;
-    }
-    Some("API Base URL ต้องเป็น https:// (อนุญาต http:// เฉพาะ localhost)")
 }
 
 /// Electron uses `Control+Space`; Tauri global shortcuts expect `Ctrl+Space`.
@@ -76,4 +61,51 @@ pub fn tauri_accelerator(electron_style: &str) -> String {
         .replace("Super+", "Super+")
         .replace("Meta+", "Super+")
         .replace("Option+", "Alt+")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_api_base_url;
+
+    #[test]
+    fn validate_api_base_url_accepts_https_and_loopback_http_with_ports() {
+        let accepted = [
+            "https://openrouter.ai/api/v1",
+            "https://api.openai.com/v1",
+            "https://example.com:8443/v1",
+            "http://localhost/v1",
+            "http://localhost:11434/v1",
+            "http://127.0.0.1/v1",
+            "http://127.0.0.1:1234/v1",
+            "http://[::1]/v1",
+            "http://[::1]:8080/v1",
+        ];
+        for url in accepted {
+            assert_eq!(validate_api_base_url(url), None, "expected accept for {url}");
+        }
+    }
+
+    #[test]
+    fn validate_api_base_url_rejects_non_loopback_http_and_malformed_urls() {
+        let rejected = [
+            "http://localhost:x@evil.com",
+            "http://localhost.evil.com:80",
+            "http://localhost@evil.com",
+            "http://localhost:99999/v1",
+            "http://192.168.1.5:11434/v1",
+            "http://0.0.0.0:1/v1",
+            "http://example.com/v1",
+            "https://",
+            "http://",
+            "localhost:11434/v1",
+            "ftp://localhost/v1",
+            "",
+        ];
+        for url in rejected {
+            assert!(
+                validate_api_base_url(url).is_some(),
+                "expected reject for {url}"
+            );
+        }
+    }
 }
