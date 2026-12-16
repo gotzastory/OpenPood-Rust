@@ -1024,6 +1024,29 @@ mod tests {
     }
 
     #[test]
+    fn should_check_blocks_exactly_the_in_flight_and_disabled_phases() {
+        let s = ScheduleState::default();
+        let allowed = |phase| should_check(&s, phase, false, CheckReason::Manual, Instant::now());
+        for phase in [
+            UpdatePhase::Checking,
+            UpdatePhase::Downloading,
+            UpdatePhase::Downloaded,
+            UpdatePhase::Installing,
+            UpdatePhase::Disabled,
+        ] {
+            assert!(!allowed(phase), "{phase:?} must block checks");
+        }
+        for phase in [
+            UpdatePhase::Idle,
+            UpdatePhase::Current,
+            UpdatePhase::Available,
+            UpdatePhase::Error,
+        ] {
+            assert!(allowed(phase), "{phase:?} must allow a manual check");
+        }
+    }
+
+    #[test]
     fn is_wake_gap_detects_sleep_over_threshold() {
         let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         assert!(!is_wake_gap(t0, t0 + Duration::from_secs(60)));
