@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
+import { ipcErrorText } from "../lib/ipcError";
 import { icons } from "../lib/icons";
 import { PAGE_TITLE } from "../lib/uiClasses";
 import type { AppCategory, AppProfile, PolishTone } from "../types";
@@ -83,7 +84,7 @@ export function AppsPage() {
       setError("");
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     }
   };
 
@@ -93,7 +94,7 @@ export function AppsPage() {
       setError("");
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     }
   };
 
@@ -103,7 +104,7 @@ export function AppsPage() {
       setError("");
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     }
   };
 
