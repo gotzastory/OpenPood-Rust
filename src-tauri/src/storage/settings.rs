@@ -129,7 +129,7 @@ pub struct RendererSettings {
 struct StoredSettings {
     #[serde(default)]
     api_key_encrypted: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     api_key: Option<String>,
     #[serde(flatten)]
     rest: AppSettingsSansKey,
@@ -255,17 +255,19 @@ impl SettingsStore {
 
     fn migrate_legacy_api_key(&self) {
         let mut stored = self.stored.write();
-        if let Some(legacy) = stored.api_key.take() {
-            if !legacy.is_empty() && stored.api_key_encrypted.is_empty() {
-                if let Ok(enc) = encrypt_api_key(&legacy) {
-                    stored.api_key_encrypted = enc;
-                }
-            }
+        let Some(ref legacy) = stored.api_key else {
+            return;
+        };
+        let mut next = stored.clone();
+        if !legacy.is_empty() && decrypt_api_key(&next.api_key_encrypted).is_empty() {
+            let Ok(enc) = encrypt_api_key(legacy) else {
+                return;
+            };
+            next.api_key_encrypted = enc;
         }
-        if stored.api_key.is_some() {
-            stored.api_key = None;
-            let _ = self.persist(&stored);
-        }
+        next.api_key = None;
+        let _ = self.persist(&next);
+        *stored = next;
     }
 
     fn persist(&self, stored: &StoredSettings) -> Result<(), String> {
@@ -699,6 +701,134 @@ mod tests {
             .set(serde_json::json!({ "maxDurationSec": 4294967297u64 }))
             .expect_err("overflow value must be rejected");
         assert!(err.contains("เวลาอัดเสียง"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_legacy_plaintext_only_encrypts_and_clears_on_disk() {
+        let dir = std::env::temp_dir().join(format!("openpood_mig_plain_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"apiKey":"sk-legacy-plain"}"#).expect("write legacy");
+
+        let store = super::SettingsStore::load_from(path.clone());
+        assert_eq!(store.get().api_key, "sk-legacy-plain");
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read migrated")).expect("json");
+        assert!(disk.get("apiKey").is_none(), "apiKey must be removed on disk");
+        assert!(
+            disk.get("apiKeyEncrypted")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty()),
+            "apiKeyEncrypted must be persisted"
+        );
+
+        let before_reload = std::fs::read(&path).expect("read before reload");
+        let reloaded = super::SettingsStore::load_from(path.clone());
+        assert_eq!(reloaded.get().api_key, "sk-legacy-plain");
+        assert_eq!(
+            std::fs::read(&path).expect("read after reload"),
+            before_reload,
+            "reload must produce byte-identical file"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_legacy_keeps_valid_encrypted_and_replaces_invalid_encrypted() {
+        let dir = std::env::temp_dir().join(format!("openpood_mig_both_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let valid_enc = super::encrypt_api_key("sk-current-valid").expect("encrypt");
+        let valid_path = dir.join("valid.json");
+        std::fs::write(
+            &valid_path,
+            serde_json::json!({
+                "apiKey": "sk-old-legacy",
+                "apiKeyEncrypted": valid_enc,
+            })
+            .to_string(),
+        )
+        .expect("write valid both");
+        let store_valid = super::SettingsStore::load_from(valid_path.clone());
+        assert_eq!(store_valid.get().api_key, "sk-current-valid");
+        let disk_valid: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&valid_path).expect("read valid")).expect("json");
+        assert!(disk_valid.get("apiKey").is_none());
+
+        let invalid_path = dir.join("invalid.json");
+        std::fs::write(
+            &invalid_path,
+            r#"{"apiKey":"sk-rescue-legacy","apiKeyEncrypted":"not-valid-ciphertext"}"#,
+        )
+        .expect("write invalid both");
+        let store_invalid = super::SettingsStore::load_from(invalid_path.clone());
+        assert_eq!(store_invalid.get().api_key, "sk-rescue-legacy");
+        let disk_invalid: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&invalid_path).expect("read invalid"))
+                .expect("json");
+        assert!(disk_invalid.get("apiKey").is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_legacy_empty_string_clears_and_missing_or_null_does_not_write() {
+        let dir = std::env::temp_dir().join(format!("openpood_mig_empty_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let empty_path = dir.join("empty.json");
+        std::fs::write(&empty_path, r#"{"apiKey":""}"#).expect("write empty");
+        let store_empty = super::SettingsStore::load_from(empty_path.clone());
+        assert_eq!(store_empty.get().api_key, "");
+        let disk_empty: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&empty_path).expect("read empty")).expect("json");
+        assert!(disk_empty.get("apiKey").is_none());
+
+        let missing_path = dir.join("missing.json");
+        let _ = super::SettingsStore::load_from(missing_path.clone());
+        assert!(!missing_path.exists(), "missing file must not be created");
+
+        let null_path = dir.join("null.json");
+        let raw_null = br#"{"apiKey":null,"model":"whisper-1"}"#;
+        std::fs::write(&null_path, raw_null).expect("write null");
+        let _ = super::SettingsStore::load_from(null_path.clone());
+        assert_eq!(
+            std::fs::read(&null_path).expect("read null"),
+            raw_null,
+            "null apiKey must not rewrite file"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migrate_legacy_persists_in_memory_on_write_failure_then_cleans_on_next_set() {
+        let dir = std::env::temp_dir().join(format!("openpood_mig_fail_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        let tmp_blocker = dir.join("config.json.tmp");
+        std::fs::write(&path, r#"{"apiKey":"sk-temp-blocked"}"#).expect("write legacy");
+        std::fs::create_dir_all(&tmp_blocker).expect("create tmp blocker dir");
+
+        let store = super::SettingsStore::load_from(path.clone());
+        assert_eq!(store.get().api_key, "sk-temp-blocked");
+        let raw_still_legacy = std::fs::read_to_string(&path).expect("read legacy");
+        assert!(raw_still_legacy.contains("apiKey"));
+
+        std::fs::remove_dir(&tmp_blocker).expect("remove tmp blocker dir");
+        store
+            .set(serde_json::json!({ "model": "whisper-1" }))
+            .expect("set should now persist");
+        let disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("read cleaned")).expect("json");
+        assert!(disk.get("apiKey").is_none());
+        assert_eq!(
+            super::SettingsStore::load_from(path).get().api_key,
+            "sk-temp-blocked"
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
