@@ -223,6 +223,13 @@ pub struct SettingsStore {
     persist_blocked: bool,
 }
 
+/// Pasted keys often carry stray spaces or line breaks.
+pub(crate) fn clean_api_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect()
+}
+
 impl SettingsStore {
     pub fn load() -> Self {
         let _ = super::ensure_store_dir();
@@ -354,10 +361,7 @@ impl SettingsStore {
         let mut stored = self.stored.read().clone();
 
         if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
-            let api_key: String = api_key
-                .chars()
-                .filter(|c| !c.is_whitespace() && !c.is_control())
-                .collect();
+            let api_key = clean_api_key(api_key);
             if api_key.len() > 4096 {
                 return Err("API key ยาวเกินขีดจำกัด".into());
             }
