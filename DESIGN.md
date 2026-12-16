@@ -136,7 +136,7 @@ When restyling:
 
 ## Out of scope here
 
-Layout IA, IPC, providers, copy strings, auto-updater stubs — see `AGENTS.md` / `architechture/`.
+Layout IA, IPC, providers, copy strings, auto-updater — see `AGENTS.md` / `ARCHITECTURE.md`.
 
 ## Contrast check (WCAG 2.x AA, 5 Dec 2026)
 

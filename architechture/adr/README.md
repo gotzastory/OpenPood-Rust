@@ -17,4 +17,4 @@ Decisions we made while building OpenPood. One file per decision — add a new n
 
 New window topology, IPC pattern, secret storage, packaging/crate-type, or intentionally deferred major feature → new `NNNN-kebab-title.md`.
 
-System map (not decisions): [../ARCHITECTURE.md](../ARCHITECTURE.md).
+System map (not decisions): [../../ARCHITECTURE.md](../../ARCHITECTURE.md).

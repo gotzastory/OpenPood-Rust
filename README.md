@@ -31,14 +31,12 @@ Installer output is under `src-tauri/target/release/bundle/nsis/`.
 
 - Dictate / Translate global hotkeys
 - Floating recording widget
-- Dashboard (Home, History, Dictionary, Settings, Onboarding)
+- Dashboard (Home, History, Dictionary, Apps with per-app profiles, Settings, Onboarding)
 - STT providers: OpenRouter, OpenAI, Gemini, ElevenLabs, custom OpenAI-compatible
-- Windows paste via PowerShell Win32 host
-- Tray, autostart, single-instance
+- Windows paste through direct Win32 calls
+- Tray, autostart, single-instance, signed auto-update
 - Encrypted API key (DPAPI) and history
 
 ## Out of scope (this MVP)
 
-- Auto-updater
-- App profiles page
 - OpenPud data migration
