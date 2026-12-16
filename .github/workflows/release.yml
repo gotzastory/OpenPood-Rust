@@ -22,11 +22,15 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # Pinned: "latest" moved to 1.4.370.0 and ggml's set_rows_*_rte shaders went
+      # missing at link time. Build the installer with a new version before bumping.
       - name: Install LunarG Vulkan SDK
         shell: pwsh
+        env:
+          SDK_VERSION: 1.4.363.1
         run: |
           $sdkExe = "$env:TEMP\vulkan_sdk.exe"
-          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/latest/windows/vulkan_sdk.exe" -OutFile $sdkExe
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:SDK_VERSION/windows/vulkansdk-windows-X64-$env:SDK_VERSION.exe" -OutFile $sdkExe
           Start-Process -FilePath $sdkExe -ArgumentList "--accept-licenses","--default-answer","--confirm-command","install" -Wait
           $vkDir = (Get-ChildItem "C:\VulkanSDK" | Sort-Object Name -Descending | Select-Object -First 1).FullName
           "VULKAN_SDK=$vkDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
