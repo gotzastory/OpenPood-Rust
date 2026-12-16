@@ -7,37 +7,18 @@ use crate::storage::settings::{is_eleven_labs, is_gemini, AppSettings};
 
 use super::provider::{provider_json, response_text, ProviderRequestError};
 
-#[derive(Debug)]
-pub struct LlmError {
-    message: String,
-}
-
-impl std::fmt::Display for LlmError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl LlmError {
-    pub fn message(text: impl Into<String>) -> Self {
-        Self {
-            message: text.into(),
-        }
-    }
-}
-
 pub async fn chat_complete(
     client: &Client,
     settings: &AppSettings,
     system_prompt: &str,
     user_text: &str,
     abort: &AtomicBool,
-) -> Result<String, LlmError> {
+) -> Result<String, ProviderRequestError> {
     if is_eleven_labs(settings) {
-        return Err(LlmError::message(ELEVENLABS_STT_ONLY_MESSAGE));
+        return Err(ProviderRequestError::new(ELEVENLABS_STT_ONLY_MESSAGE));
     }
     if settings.api_key.is_empty() {
-        return Err(LlmError::message(
+        return Err(ProviderRequestError::new(
             "ยังไม่ได้ตั้งค่า API key ในหน้า Settings",
         ));
     }
@@ -65,25 +46,12 @@ pub async fn chat_complete(
         .header("Content-Type", "application/json")
         .json(&body);
 
-    let data = provider_json(
-        req,
-        "Chat completion API",
-        runtime::CHAT_TIMEOUT_MS,
-        abort,
-    )
-    .await
-    .map_err(|e| LlmError::message(e.to_string()))?;
+    let data = provider_json(req, "Chat completion API", runtime::CHAT_TIMEOUT_MS, abort).await?;
 
-    let text = data
-        .get("choices")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"));
-    let text = response_text(text, "Chat completion API")
-        .map_err(|e| LlmError::message(e.to_string()))?;
+    let content = data.pointer("/choices/0/message/content");
+    let text = response_text(content, "Chat completion API")?;
     if text.is_empty() {
-        return Err(LlmError::message(
+        return Err(ProviderRequestError::new(
             "ผู้ให้บริการส่งข้อความว่าง — ลองใหม่อีกครั้ง",
         ));
     }
@@ -96,7 +64,7 @@ async fn gemini_chat_complete(
     system_prompt: &str,
     user_text: &str,
     abort: &AtomicBool,
-) -> Result<String, LlmError> {
+) -> Result<String, ProviderRequestError> {
     let model = settings
         .chat_model
         .trim()
@@ -119,25 +87,17 @@ async fn gemini_chat_complete(
         .header("x-goog-api-key", &settings.api_key)
         .json(&body);
 
-    let data = provider_json(req, "Gemini API", runtime::CHAT_TIMEOUT_MS, abort)
-    .await
-    .map_err(|e| LlmError::message(e.to_string()))?;
+    let data = provider_json(req, "Gemini API", runtime::CHAT_TIMEOUT_MS, abort).await?;
 
-    gemini_extract_text(&data).map_err(|e| LlmError::message(e.to_string()))
+    gemini_extract_text(&data)
 }
 
 fn gemini_extract_text(data: &serde_json::Value) -> Result<String, ProviderRequestError> {
     let parts = data
-        .get("candidates")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("content"))
-        .and_then(|c| c.get("parts"))
-        .and_then(|p| p.as_array())
-        .cloned()
-        .unwrap_or_default();
+        .pointer("/candidates/0/content/parts")
+        .and_then(|p| p.as_array());
     let mut out = String::new();
-    for part in parts {
+    for part in parts.into_iter().flatten() {
         let piece = response_text(part.get("text"), "Gemini API")?;
         out.push_str(&piece);
     }

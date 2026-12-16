@@ -4,7 +4,8 @@ use reqwest::Client;
 
 use crate::storage::settings::AppSettings;
 
-use super::llm::{chat_complete, LlmError};
+use super::llm::chat_complete;
+use super::provider::ProviderRequestError;
 
 pub const TRANSLATE_LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
@@ -23,7 +24,7 @@ pub async fn translate_text(
     text: &str,
     settings: &AppSettings,
     abort: &AtomicBool,
-) -> Result<String, LlmError> {
+) -> Result<String, ProviderRequestError> {
     if text.trim().is_empty() {
         return Ok(text.to_string());
     }
