@@ -25,6 +25,7 @@ import {
   type TranscriptionModel,
 } from "../lib/transcriptionModels";
 import { StatusToast } from "../components/StatusToast";
+import { ipcErrorText } from "../lib/ipcError";
 import { Icon } from "../components/Icon";
 import { icons } from "../lib/icons";
 import {
@@ -329,7 +330,7 @@ export function SettingsPage() {
       setMessage({ text: "บันทึกแล้ว", kind: "success" });
     } catch (error: unknown) {
       console.error(error);
-      setMessage({ text: saveErrorMessage(error), kind: "error" });
+      setMessage({ text: ipcErrorText(error, SAVE_ERROR_FALLBACK), kind: "error" });
     } finally {
       setSaving(false);
       window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
@@ -953,19 +954,6 @@ export function isSettingsDirty(form: SettingsForm | null, saved: SettingsForm |
 }
 
 const SAVE_ERROR_FALLBACK = "บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
-
-/**
- * User-facing text for a failed save. The main process throws Thai validation
- * messages (electron/config.ts) that are worth showing; anything else, such as
- * an English IPC or system error, falls back to a generic Thai message. The
- * raw error is still logged to the console by the caller.
- */
-export function saveErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : "";
-  // IPC wraps errors as "Error invoking remote method '...': Error: <message>".
-  const reason = raw.split(/Error: /).pop()?.trim() ?? "";
-  return /[฀-๿]/.test(reason) ? reason : SAVE_ERROR_FALLBACK;
-}
 
 function Toggle({
   label,

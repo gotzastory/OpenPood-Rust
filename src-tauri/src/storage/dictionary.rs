@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs;
 use std::path::PathBuf;
 
 use parking_lot::RwLock;
@@ -36,6 +35,8 @@ fn dictionary_path() -> PathBuf {
 pub struct DictionaryStore {
     path: PathBuf,
     data: RwLock<DictionaryFile>,
+    load_warning: parking_lot::Mutex<Option<String>>,
+    persist_blocked: bool,
 }
 
 fn is_ascii_alnum(ch: char) -> bool {
@@ -205,30 +206,29 @@ pub fn apply_corrections_to_text(text: &str, rules: &[CorrectionRule]) -> String
 impl DictionaryStore {
     pub fn load() -> Self {
         let _ = super::ensure_store_dir();
-        let path = dictionary_path();
-        let data = if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|raw| serde_json::from_str(&raw).ok())
-                .unwrap_or_default()
-        } else {
-            DictionaryFile::default()
-        };
+        Self::load_from(dictionary_path())
+    }
+
+    pub(crate) fn load_from(path: PathBuf) -> Self {
+        let (data, load_warning, persist_blocked) =
+            super::load_json_or_backup::<DictionaryFile>(&path, "dictionary.json")
+                .or_default(Default::default);
         Self {
             path,
             data: RwLock::new(data),
+            load_warning: parking_lot::Mutex::new(load_warning),
+            persist_blocked,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn empty_for_test(path: PathBuf) -> Self {
-        Self {
-            path,
-            data: RwLock::new(DictionaryFile::default()),
-        }
+    pub fn take_load_warning(&self) -> Option<String> {
+        self.load_warning.lock().take()
     }
 
     fn persist(&self, data: &DictionaryFile) -> Result<(), String> {
+        if self.persist_blocked {
+            return Err("ไฟล์พจนานุกรมเดิมอ่านไม่ได้ จึงไม่บันทึกทับ กรุณาตรวจสิทธิ์ไฟล์".to_string());
+        }
         let json = serde_json::to_string_pretty(data)
             .map_err(|_| "บันทึกพจนานุกรมไม่สำเร็จ".to_string())?;
         super::write_atomic(&self.path, json.as_bytes())
@@ -240,17 +240,18 @@ impl DictionaryStore {
     }
 
     pub fn set_words(&self, words: Vec<String>) -> Result<Vec<String>, String> {
+        let mut seen = HashSet::new();
         let cleaned: Vec<String> = words
             .into_iter()
             .map(|w| w.trim().to_string())
-            .filter(|w| !w.is_empty())
-            .collect::<HashSet<_>>()
-            .into_iter()
+            .filter(|w| !w.is_empty() && seen.insert(w.clone()))
             .collect();
         {
             let mut data = self.data.write();
-            data.words = cleaned.clone();
-            self.persist(&data)?;
+            let mut next = data.clone();
+            next.words = cleaned.clone();
+            self.persist(&next)?;
+            *data = next;
         }
         Ok(cleaned)
     }
@@ -271,8 +272,10 @@ impl DictionaryStore {
             .collect();
         {
             let mut data = self.data.write();
-            data.corrections = cleaned.clone();
-            self.persist(&data)?;
+            let mut next = data.clone();
+            next.corrections = cleaned.clone();
+            self.persist(&next)?;
+            *data = next;
         }
         Ok(cleaned)
     }
@@ -343,5 +346,108 @@ mod tests {
     fn legacy_json_without_space_between_defaults_to_true() {
         let parsed: CorrectionRule = serde_json::from_str(r#"{"from":"คอร์ส","to":"Claude"}"#).unwrap();
         assert!(parsed.space_between);
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("openpood-dict-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn corrupt_file_is_backed_up_byte_for_byte() {
+        for raw in [&b"{broken"[..], br#"{"words":"x"}"#, b""] {
+            let dir = temp_dir();
+            let path = dir.join("dictionary.json");
+            std::fs::write(&path, raw).expect("write");
+
+            let store = DictionaryStore::load_from(path.clone());
+            assert!(store.list_words().is_empty());
+            let backup = store.take_load_warning().expect("warning expected");
+            assert!(backup.contains("dictionary.json.corrupt-"));
+            store.set_words(strings(&["new"])).expect("save after backup");
+            assert_eq!(std::fs::read(&backup).expect("read backup"), raw);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn unreadable_file_is_never_overwritten() {
+        let dir = temp_dir();
+        let folder = dir.join("folder.json");
+        std::fs::create_dir_all(&folder).expect("dir sentinel");
+        let binary = dir.join("binary.json");
+        std::fs::write(&binary, [0xFF, 0xFE]).expect("write");
+
+        for path in [folder.clone(), binary.clone()] {
+            let store = DictionaryStore::load_from(path);
+            let err = store.set_words(strings(&["a"])).expect_err("blocked");
+            assert!(err.contains("อ่านไม่ได้"));
+            assert!(store.set_corrections(vec![rule("a", "b", true)]).is_err());
+            assert!(store.list_words().is_empty());
+            assert!(store.list_corrections().is_empty());
+        }
+        assert!(folder.is_dir());
+        assert_eq!(std::fs::read(&binary).expect("read"), [0xFF, 0xFE]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_and_older_files_load_without_warning() {
+        let dir = temp_dir();
+        let missing = DictionaryStore::load_from(dir.join("none.json"));
+        assert!(missing.list_words().is_empty());
+        assert!(missing.take_load_warning().is_none());
+        missing.set_words(strings(&["a"])).expect("save");
+
+        for raw in [r#"{"words":["a"]}"#, r#"{"corrections":[{"from":"x","to":"y"}]}"#] {
+            let path = dir.join("old.json");
+            std::fs::write(&path, raw).expect("write");
+            let store = DictionaryStore::load_from(path);
+            assert!(store.take_load_warning().is_none());
+            assert_eq!(store.list_words().len() + store.list_corrections().len(), 1);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_words_dedupes_and_keeps_order() {
+        let dir = temp_dir();
+        let path = dir.join("dictionary.json");
+        let store = DictionaryStore::load_from(path.clone());
+        let expected = strings(&["b", "a", "c"]);
+
+        let saved = store.set_words(strings(&["b", " a ", "b", "", "c"])).expect("save");
+        assert_eq!(saved, expected);
+        assert_eq!(store.list_words(), expected);
+        let reloaded = DictionaryStore::load_from(path);
+        assert_eq!(reloaded.list_words(), expected);
+        assert!(reloaded.dictionary_prompt().ends_with("b, a, c"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_save_keeps_memory_unchanged() {
+        let dir = temp_dir();
+        let path = dir.join("dictionary.json");
+        let store = DictionaryStore::load_from(path.clone());
+        store.set_words(strings(&["old"])).expect("save");
+        store.set_corrections(vec![rule("a", "b", true)]).expect("save");
+        std::fs::remove_file(&path).expect("remove");
+        std::fs::create_dir_all(&path).expect("block writes");
+
+        assert!(store.set_words(strings(&["new"])).is_err());
+        assert!(store.set_corrections(vec![rule("c", "d", true)]).is_err());
+        assert_eq!(store.list_words(), strings(&["old"]));
+        assert_eq!(store.list_corrections(), vec![rule("a", "b", true)]);
+
+        std::fs::remove_dir_all(&path).expect("unblock");
+        store.set_words(strings(&["new"])).expect("save again");
+        assert_eq!(store.list_words(), strings(&["new"]));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

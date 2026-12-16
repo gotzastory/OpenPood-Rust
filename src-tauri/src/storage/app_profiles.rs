@@ -204,24 +204,28 @@ impl AppProfilesStore {
             tone: profile.tone,
         };
         let mut data = self.data.write();
-        if let Some(existing) = data
+        let mut next = data.clone();
+        if let Some(existing) = next
             .profiles
             .iter_mut()
             .find(|item| item.process_name == process_name)
         {
             *existing = cleaned;
         } else {
-            data.profiles.push(cleaned);
+            next.profiles.push(cleaned);
         }
-        self.persist(&data)?;
+        self.persist(&next)?;
+        *data = next;
         Ok(data.profiles.clone())
     }
 
     pub fn remove(&self, process_name: &str) -> Result<Vec<AppProfile>, String> {
         let key = normalize_process_name(process_name);
         let mut data = self.data.write();
-        data.profiles.retain(|item| item.process_name != key);
-        self.persist(&data)?;
+        let mut next = data.clone();
+        next.profiles.retain(|item| item.process_name != key);
+        self.persist(&next)?;
+        *data = next;
         Ok(data.profiles.clone())
     }
 
@@ -339,6 +343,33 @@ mod tests {
         assert!(path.exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_save_keeps_profiles_unchanged() {
+        let path = temp_store_path("rollback");
+        let store = AppProfilesStore::load_from(path.clone());
+        let profile = |name: &str| AppProfile {
+            process_name: name.into(),
+            display_name: "Changed".into(),
+            category: AppCategory::Code,
+            polish_enabled: false,
+            tone: PolishTone::Concise,
+        };
+        store.upsert(profile("cursor")).expect("first save");
+        let before = store.list();
+        fs::remove_file(&path).expect("remove");
+        fs::create_dir_all(&path).expect("block writes");
+
+        assert!(store.upsert(profile("brand-new")).is_err());
+        assert!(store.upsert(profile("line")).is_err());
+        assert!(store.remove("cursor").is_err());
+        assert_eq!(store.list(), before);
+
+        fs::remove_dir_all(&path).expect("unblock");
+        store.remove("cursor").expect("save again");
+        assert!(!store.list().iter().any(|p| p.process_name == "cursor"));
+        let _ = fs::remove_file(path);
     }
 
     #[test]

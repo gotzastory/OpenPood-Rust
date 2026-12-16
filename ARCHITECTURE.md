@@ -208,7 +208,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 ### 5.1 Startup
 
 1. `main.rs` calls `run()` in `lib.rs`, which registers plugins, including single instance. A second launch focuses the running app.
-2. Setup loads `AppState`. A corrupt settings or app-profile file is backed up and the user is told.
+2. Setup loads `AppState`. A corrupt settings, dictionary or app-profile file is backed up and the user is told.
 3. Setup starts the updater schedule and a 30-second loop that unloads idle local models.
 4. Setup builds the tray, applies autostart, registers hotkeys, places the widget and allows the microphone.
 5. If onboarding is not complete, the `main` window opens on `/onboarding`.
@@ -336,7 +336,7 @@ Migration map:
 
 - **BLOCK: no plaintext API key** on disk, in logs, in notifications or in data sent to the UI.
 - **BLOCK: history text and clipboard content are private.** Do not log them.
-- **BLOCK: user files are written with `write_atomic`.** The OpenRouter catalog cache and model downloads do their own temporary file and rename.
+- **BLOCK: user files are written with `write_atomic`.** Model downloads do their own temporary file and rename.
 - **BLOCK: never overwrite a file that could not be read.** Back it up or stop saving.
 - **BLOCK: never read or write the Electron app's folder** (`%APPDATA%\OpenPood`).
 - **BLOCK: model downloads** must match the allowlist and the SHA-256 in the catalog.
@@ -356,7 +356,7 @@ All data is local. There is no database.
 |---|---|---|---|
 | Settings | `%APPDATA%\com.openpood.desktop\config.json` | JSON; API key encrypted with DPAPI | Backed up, defaults loaded |
 | History | `history.json` in the same folder | DPAPI-encrypted; at most 500 entries or 4 MiB | Kept; saving stops until the user resets it |
-| Dictionary | `dictionary.json` in the same folder | JSON | **Known gap:** loads empty without a backup |
+| Dictionary | `dictionary.json` in the same folder | JSON | Backed up, empty dictionary loaded |
 | App profiles | `app-profiles.json` in the same folder | JSON | Backed up, defaults loaded |
 | Updater state | `updater-state.json` in the same folder | JSON | Not user content |
 | OpenRouter catalog | `openrouter-catalog.json` in the same folder | JSON cache | Ignored and fetched again |
@@ -425,7 +425,6 @@ Where to start:
 - Move OS-bound code to `platform/` step by step (rule 6.1). macOS and Linux are not supported today; non-Windows branches are stubs.
 - Record the `platform/` rule in a new ADR.
 - Supersede [ADR 0005](architechture/adr/0005-updater-deferred.md). It says the updater is deferred, but the updater is live.
-- Back up a corrupt `dictionary.json` in the same way as settings.
 - Set a Content Security Policy.
 
 ## 13. Glossary

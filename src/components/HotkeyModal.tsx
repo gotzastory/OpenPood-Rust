@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { acceleratorFromEvent, keycapLabel } from "../lib/hotkey";
+import { ipcErrorText } from "../lib/ipcError";
 import { BTN, BTN_PRIMARY } from "../lib/uiClasses";
 
 export function HotkeyBadges({ hotkey }: { hotkey: string }) {
@@ -77,9 +78,7 @@ export function HotkeyModal({
       onClose();
     } catch (err) {
       console.error(err);
-      const raw = err instanceof Error ? err.message : "";
-      const stripped = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
-      setSaveError(/[\u0E00-\u0E7F]/.test(stripped) ? stripped : "บันทึกไม่สำเร็จ กรุณาลองใหม่");
+      setSaveError(ipcErrorText(err, "บันทึกไม่สำเร็จ กรุณาลองใหม่"));
       setSaving(false);
     }
   };

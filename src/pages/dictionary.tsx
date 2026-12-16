@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
+import { ipcErrorText } from "../lib/ipcError";
 import { StatusToast } from "../components/StatusToast";
 import {
   buildUnifiedDictionary,
@@ -216,7 +217,7 @@ export function DictionaryPage({
       );
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     } finally {
       setSaving(false);
     }
@@ -270,7 +271,7 @@ export function DictionaryPage({
       showStatus("บันทึกการแก้ไขแล้ว");
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     } finally {
       setSaving(false);
     }
@@ -292,7 +293,7 @@ export function DictionaryPage({
       showStatus(`ลบ “${item.word}” แล้ว`);
     } catch (err) {
       console.error(err);
-      setError(SAVE_ERROR);
+      setError(ipcErrorText(err, SAVE_ERROR));
     } finally {
       setSaving(false);
     }

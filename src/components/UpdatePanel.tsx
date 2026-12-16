@@ -21,7 +21,7 @@ const LABELS: Record<UpdatePhase, string> = {
 /** Card subtitle (Figma Settings · "อัปเดต OpenPood"). */
 export function updateSubtitle(phase: UpdatePhase | undefined): string {
   if (phase === 'disabled') return 'เวอร์ชันนี้ยังไม่เช็กอัปเดตเอง ติดตั้งเวอร์ชันใหม่ด้วยตัวติดตั้งล่าสุด';
-  return 'เช็กเวอร์ชันใหม่อัตโนมัติเมื่อเปิดแอป และทุก 6 ชั่วโมง';
+  return 'เช็กเวอร์ชันใหม่อัตโนมัติเมื่อเปิดแอป และทุก 2 ชั่วโมง';
 }
 
 /** "0.1.0" → "v0.1.0" for the version pill. */
