@@ -4,15 +4,15 @@ Windows voice dictation: hold a hotkey, speak, text pastes at the cursor. Tauri 
 
 ## Product boundary
 
-In scope: dictate/translate hotkeys, floating widget, dashboard (Home, History, Dictionary, Settings, Onboarding), STT providers (OpenRouter, OpenAI, Gemini, ElevenLabs, custom OpenAI-compatible), Win32 paste host, tray/autostart/single-instance, DPAPI-encrypted API key + history.
+In scope: dictate/translate hotkeys, floating widget, dashboard (Home, History, Dictionary, Apps (per-app profiles), Settings, Onboarding), STT providers (OpenRouter, OpenAI, Gemini, ElevenLabs, custom OpenAI-compatible), Win32 paste host, tray/autostart/single-instance, signed auto-update, DPAPI-encrypted API key + history.
 
-Out of scope until asked: auto-updater (frontend stubs in `src/lib/typeless.ts` are intentional no-ops), app profiles page, OpenPud data migration.
+Out of scope until asked: OpenPud data migration.
 
 ## Layout
 
 | Path | Role |
 |------|------|
-| `architechture/ARCHITECTURE.md` | System architecture map ([architecture.md](https://architecture.md/) template) |
+| `ARCHITECTURE.md` | System architecture map ([architecture.md](https://architecture.md/) template) |
 | `architechture/adr/NNNN-*.md` | ADRs — why a structural choice was made; add one when that choice changes |
 | `src/` | React 19 + TypeScript + Vite + Tailwind v4 + DaisyUI |
 | `src/lib/typeless.ts` | Sole frontend IPC façade — add/change invokes here first |
@@ -51,7 +51,7 @@ Prefer MSVC Rust on Windows (`rustup default stable-x86_64-pc-windows-msvc`). Do
 
 Prefer **`.agents/skills/`** (not `.claude/skills/`) as the skill root for this repo.
 
-- **Architecture / process model / IPC isolation**: `.agents/skills/tauri-concept`, then `architechture/ARCHITECTURE.md`.
+- **Architecture / process model / IPC isolation**: `.agents/skills/tauri-concept`, then `ARCHITECTURE.md`.
 - **Why a structural choice exists / changing one**: `architechture/adr/` (see `adr/README.md`); add a new ADR, do not rewrite Accepted ones.
 - **Planning windows/state/events/plugins**: `.agents/skills/tauri-app-planning` (start here for design), then `tauri` router skill.
 - **Tauri implementation** (commands, windows, plugins, capabilities, config): `.agents/skills/tauri/SKILL.md`, then the matching `tauri-*` / `tauri-app-*` skill under `.agents/skills/`.
