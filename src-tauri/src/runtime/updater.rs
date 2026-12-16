@@ -474,22 +474,35 @@ impl UpdaterManager {
         }
     }
 
+    // These release `inner` on return. Never call `status()` while holding it:
+    // parking_lot mutexes are not reentrant.
+    fn pending_download(&self) -> Option<(Update, UpdateStatus)> {
+        let inner = self.inner.lock();
+        Some((inner.pending_update.clone()?, inner.status.clone()))
+    }
+
+    fn pending_install(&self) -> Option<(Update, Vec<u8>, UpdateStatus)> {
+        let inner = self.inner.lock();
+        Some((
+            inner.pending_update.clone()?,
+            inner.downloaded_bytes.clone()?,
+            inner.status.clone(),
+        ))
+    }
+
     pub async fn download_update(&self, app: &AppHandle) -> UpdateStatus {
         let Ok(_guard) = self.op_lock.try_lock() else {
             return self.status(app);
         };
-        let (update, current_version, version, release_notes) = {
-            let inner = self.inner.lock();
-            let Some(update) = inner.pending_update.clone() else {
-                return self.status(app);
-            };
-            (
-                update,
-                inner.status.current_version.clone(),
-                inner.status.version.clone(),
-                inner.status.release_notes.clone(),
-            )
+        let Some((update, current)) = self.pending_download() else {
+            return self.status(app);
         };
+        let UpdateStatus {
+            current_version,
+            version,
+            release_notes,
+            ..
+        } = current;
 
         self.set_and_emit(
             app,
@@ -579,22 +592,15 @@ impl UpdaterManager {
             return self.status(app);
         }
 
-        let (update, bytes, current_version, version, release_notes) = {
-            let inner = self.inner.lock();
-            let (Some(update), Some(bytes)) = (
-                inner.pending_update.clone(),
-                inner.downloaded_bytes.clone(),
-            ) else {
-                return self.status(app);
-            };
-            (
-                update,
-                bytes,
-                inner.status.current_version.clone(),
-                inner.status.version.clone(),
-                inner.status.release_notes.clone(),
-            )
+        let Some((update, bytes, current)) = self.pending_install() else {
+            return self.status(app);
         };
+        let UpdateStatus {
+            current_version,
+            version,
+            release_notes,
+            ..
+        } = current;
 
         let installing = self.set_and_emit(
             app,
@@ -1152,6 +1158,24 @@ mod tests {
         let reloaded = load_state_from(&path);
         assert_eq!(reloaded.last_notified_version.as_deref(), Some("0.2.5"));
         assert_eq!(reloaded.last_seen_version.as_deref(), Some("0.2.4"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_update_or_bytes_leaves_inner_unlocked() {
+        let dir = std::env::temp_dir().join(format!("openpood-updater-{}", uuid::Uuid::new_v4()));
+        let mgr = UpdaterManager::new_with_path("0.2.4".into(), false, dir.join("state.json"));
+
+        assert!(mgr.pending_download().is_none());
+        assert!(mgr.inner.try_lock().is_some());
+        assert!(mgr.pending_install().is_none());
+        assert!(mgr.inner.try_lock().is_some());
+
+        // Bytes without a pending update must not install either.
+        mgr.inner.lock().downloaded_bytes = Some(vec![1]);
+        assert!(mgr.pending_install().is_none());
+        assert!(mgr.inner.try_lock().is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
