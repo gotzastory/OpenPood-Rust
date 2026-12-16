@@ -51,6 +51,7 @@ pub fn run() {
         let state = AppState::new(handle.clone());
         let settings_warning = state.settings.take_load_warning();
         let profiles_warning = state.app_profiles.take_load_warning();
+        let dictionary_warning = state.dictionary.take_load_warning();
         app.manage(state);
         if let Some(backup_path) = settings_warning {
             eprintln!("[settings] corrupt config backed up to {backup_path}");
@@ -66,6 +67,14 @@ pub fn run() {
                 &handle,
                 "โปรไฟล์แอปเสียหาย",
                 &format!("คืนค่าเริ่มต้นแล้ว สำรองไฟล์เดิมไว้ที่ {backup_path}"),
+            );
+        }
+        if let Some(backup_path) = dictionary_warning {
+            eprintln!("[dictionary] corrupt dictionary backed up to {backup_path}");
+            let _ = notify_failure(
+                &handle,
+                "ไฟล์พจนานุกรมเสียหาย",
+                &format!("เริ่มพจนานุกรมว่างแล้ว สำรองไฟล์เดิมไว้ที่ {backup_path}"),
             );
         }
         app.manage(runtime::hotkeys::HotkeyRegistry::new());

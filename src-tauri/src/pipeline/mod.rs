@@ -446,7 +446,7 @@ mod tests {
         let s = sample_settings(SttEngine::Cloud, true, "sk-test-key");
         let dir = std::env::temp_dir().join(format!("openpood-pipe-t1-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        let dict = crate::storage::dictionary::DictionaryStore::empty_for_test(dir.join("dict.json"));
+        let dict = crate::storage::dictionary::DictionaryStore::load_from(dir.join("dict.json"));
         let app_ctx = crate::storage::app_profiles::ResolvedAppContext::default();
         let abort = std::sync::atomic::AtomicBool::new(true);
 
@@ -477,7 +477,7 @@ mod tests {
         s.thai_mai_yamok_enabled = false;
         let dir = std::env::temp_dir().join(format!("openpood-pipe-l6-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
-        let dict = crate::storage::dictionary::DictionaryStore::empty_for_test(dir.join("dict.json"));
+        let dict = crate::storage::dictionary::DictionaryStore::load_from(dir.join("dict.json"));
         let app_ctx = crate::storage::app_profiles::ResolvedAppContext::default();
         let abort = std::sync::atomic::AtomicBool::new(false);
 
