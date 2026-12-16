@@ -796,4 +796,124 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    const SENTINEL_KEY: &str = "sk-sentinel-never-leaks";
+
+    fn temp_config(name: &str, raw: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("openpood_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        if let Some(raw) = raw {
+            std::fs::write(&path, raw).expect("write config");
+        }
+        (dir, path)
+    }
+
+    fn renderer_json(store: &super::SettingsStore) -> String {
+        serde_json::to_string(&store.get_renderer()).expect("serialize renderer")
+    }
+
+    fn default_renderer_json() -> String {
+        format!(
+            r#"{{"apiKey":"","hasApiKey":false,"apiBaseUrl":"https://openrouter.ai/api/v1","model":"microsoft/mai-transcribe-2.5","hotkey":"Control+Space","language":"","micDeviceId":"","launchAtStartup":false,"playSound":true,"maxDurationSec":120,"onboardingCompleted":false,"stripFillersEnabled":true,"thaiMaiYamokEnabled":true,"allowQuestionMark":true,"aiPolishEnabled":false,"polishCustomRules":"","chatModel":"google/gemini-2.5-flash-lite","rawDictateHotkey":"","translateHotkey":"Control+Alt+T","translateTargetLang":"en","saveHistory":true,"sttEngine":"cloud","localModelId":"{}","localComputeDevice":"auto","localIdleUnloadSec":300,"cloudApiEnabled":true}}"#,
+            crate::models::DEFAULT_LOCAL_MODEL_ID
+        )
+    }
+
+    #[test]
+    fn renderer_and_disk_json_keep_every_key_in_order_without_the_api_key() {
+        let (dir, path) = temp_config("shape", None);
+        let store = super::SettingsStore::load_from(path.clone());
+        let model_id = crate::models::DEFAULT_LOCAL_MODEL_ID;
+        // Every field gets a non-default value, so a swapped or dropped field shows up.
+        store
+            .set(serde_json::json!({
+                "apiKey": SENTINEL_KEY, "apiBaseUrl": "https://example.com/v1", "model": "m",
+                "hotkey": "h", "language": "th", "micDeviceId": "mic", "launchAtStartup": true,
+                "playSound": false, "maxDurationSec": 60, "onboardingCompleted": true,
+                "stripFillersEnabled": false, "thaiMaiYamokEnabled": false,
+                "allowQuestionMark": false, "aiPolishEnabled": true, "polishCustomRules": "rules",
+                "chatModel": "chat", "rawDictateHotkey": "raw", "translateHotkey": "tr",
+                "translateTargetLang": "ja", "saveHistory": false, "sttEngine": "local",
+                "localModelId": model_id, "localComputeDevice": "cpu", "localIdleUnloadSec": 7,
+                "cloudApiEnabled": false,
+            }))
+            .expect("set every field");
+        assert_eq!(store.get().api_key, SENTINEL_KEY);
+
+        let tail = format!(
+            r#""apiBaseUrl":"https://example.com/v1","model":"m","hotkey":"h","language":"th","micDeviceId":"mic","launchAtStartup":true,"playSound":false,"maxDurationSec":60,"onboardingCompleted":true,"stripFillersEnabled":false,"thaiMaiYamokEnabled":false,"allowQuestionMark":false,"aiPolishEnabled":true,"polishCustomRules":"rules","chatModel":"chat","rawDictateHotkey":"raw","translateHotkey":"tr","translateTargetLang":"ja","saveHistory":false,"sttEngine":"local","localModelId":"{model_id}","localComputeDevice":"cpu","localIdleUnloadSec":7,"cloudApiEnabled":false}}"#
+        );
+        let renderer = renderer_json(&store);
+        assert_eq!(renderer, format!(r#"{{"apiKey":"","hasApiKey":true,{tail}"#));
+        assert_eq!(renderer.matches(r#""apiKey":"#).count(), 1);
+        assert!(!renderer.contains(SENTINEL_KEY));
+
+        let disk = std::fs::read_to_string(&path).expect("read config.json");
+        assert!(!disk.contains(SENTINEL_KEY));
+        let value: serde_json::Value = serde_json::from_str(&disk).expect("json");
+        let sealed = value["apiKeyEncrypted"].as_str().expect("sealed key");
+        assert!(!sealed.is_empty());
+        // Pretty-printed disk format: same keys and order as the renderer, minus the key fields.
+        let compact: String = disk.lines().map(str::trim).collect::<String>().replace("\": ", "\":");
+        assert_eq!(compact, format!(r#"{{"apiKeyEncrypted":"{sealed}",{tail}"#));
+
+        assert_eq!(renderer_json(&super::SettingsStore::load_from(path)), renderer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_and_legacy_configs_load_without_leaking_the_key() {
+        let (dir, path) = temp_config("empty_obj", Some("{}"));
+        let store = super::SettingsStore::load_from(path);
+        assert!(store.take_load_warning().is_none());
+        assert_eq!(renderer_json(&store), default_renderer_json());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let raw = format!(r#"{{"apiKey":"{SENTINEL_KEY}","unknownField":1}}"#);
+        let (dir, path) = temp_config("legacy_leak", Some(&raw));
+        let store = super::SettingsStore::load_from(path.clone());
+        assert!(store.take_load_warning().is_none());
+        assert_eq!(store.get().api_key, SENTINEL_KEY);
+        assert_eq!(
+            renderer_json(&store),
+            default_renderer_json().replace(r#""hasApiKey":false"#, r#""hasApiKey":true"#)
+        );
+        let disk = std::fs::read_to_string(&path).expect("read migrated");
+        assert!(!disk.contains(SENTINEL_KEY));
+        assert!(!disk.contains(r#""apiKey":"#));
+        assert!(!disk.contains("unknownField"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wrong_field_type_backs_up_the_config_and_uses_defaults() {
+        let raw = r#"{"model":"kept-in-backup","maxDurationSec":"120"}"#;
+        let (dir, path) = temp_config("wrong_type", Some(raw));
+        let store = super::SettingsStore::load_from(path.clone());
+        let backup = store.take_load_warning().expect("backup warning");
+        assert_eq!(std::fs::read_to_string(&backup).expect("read backup"), raw);
+        assert_eq!(renderer_json(&store), default_renderer_json());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalization_applies_on_read_and_is_never_written_back() {
+        for (stored_sec, read_sec) in [(0, 120), (u32::MAX, super::MAX_RECORDING_SEC)] {
+            let raw = format!(r#"{{"maxDurationSec":{stored_sec},"localModelId":"gone-model"}}"#);
+            let (dir, path) = temp_config("normalize", Some(&raw));
+            let store = super::SettingsStore::load_from(path.clone());
+            let updated = store.set(serde_json::json!({ "model": "m" })).expect("set");
+            for s in [updated, store.get()] {
+                assert_eq!(s.max_duration_sec, read_sec);
+                assert_eq!(s.local_model_id, crate::models::DEFAULT_LOCAL_MODEL_ID);
+            }
+            let disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+            assert_eq!(disk["maxDurationSec"], stored_sec);
+            assert_eq!(disk["localModelId"], "gone-model");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
