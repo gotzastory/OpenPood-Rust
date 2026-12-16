@@ -36,7 +36,7 @@ export function AppsPage() {
   useEffect(() => {
     let active = true;
     setLoadFailed(false);
-    void Promise.all([window.typeless.listAppProfiles(), window.typeless.getSettings()])
+    void Promise.all([window.openpood.listAppProfiles(), window.openpood.getSettings()])
       .then(([next, settings]) => {
         if (!active) return;
         setProfiles(next);
@@ -68,7 +68,7 @@ export function AppsPage() {
     const processName = processInput.trim();
     if (!processName || !profiles) return;
     try {
-      const next = await window.typeless.upsertAppProfile({
+      const next = await window.openpood.upsertAppProfile({
         processName,
         displayName: displayInput.trim() || processName,
         category: categoryInput,
@@ -89,7 +89,7 @@ export function AppsPage() {
 
   const updateProfile = async (profile: AppProfile) => {
     try {
-      setProfiles(await window.typeless.upsertAppProfile(profile));
+      setProfiles(await window.openpood.upsertAppProfile(profile));
       setError("");
     } catch (err) {
       console.error(err);
@@ -99,7 +99,7 @@ export function AppsPage() {
 
   const removeProfile = async (processName: string) => {
     try {
-      setProfiles(await window.typeless.deleteAppProfile(processName));
+      setProfiles(await window.openpood.deleteAppProfile(processName));
       setError("");
     } catch (err) {
       console.error(err);

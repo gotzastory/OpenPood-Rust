@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.stubGlobal('document', { getElementById: (id: string) => elements[id] });
   vi.stubGlobal('window', {
     setTimeout: (...args: Parameters<typeof setTimeout>) => setTimeout(...args),
-    typeless: {
+    openpood: {
       ...api,
       onToggleRecording: (callback: typeof toggle) => { toggle = callback; return vi.fn(); },
       onCancelRecording: (callback: typeof cancel) => { cancel = callback; return vi.fn(); },

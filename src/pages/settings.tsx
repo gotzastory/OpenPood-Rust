@@ -160,7 +160,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     let active = true;
-    void window.typeless.getSettings()
+    void window.openpood.getSettings()
       .then((settings) => {
         if (!active) return;
         setForm(initialForm(settings));
@@ -183,11 +183,11 @@ export function SettingsPage() {
   }, []);
 
   const refreshOpenRouterModels = async (silent = false) => {
-    if (typeof window.typeless?.fetchOpenRouterModels !== "function") return;
+    if (typeof window.openpood?.fetchOpenRouterModels !== "function") return;
     setCatalogLoading(true);
     if (!silent) setCatalogNote("");
     try {
-      const catalog = await window.typeless.fetchOpenRouterModels();
+      const catalog = await window.openpood.fetchOpenRouterModels();
       setOpenRouterCatalog(catalog);
       const prefix = catalog.cached
         ? "ออฟไลน์ — ใช้รายการที่แคชไว้"
@@ -234,7 +234,7 @@ export function SettingsPage() {
     const localMode = form.sttEngine === "local";
     const elevenOnly = !localMode && isElevenLabsProvider(form);
     try {
-      const res = await window.typeless.testCloudConnection({
+      const res = await window.openpood.testCloudConnection({
         apiKey: form.apiKey.trim() || undefined,
         apiBaseUrl: form.apiBaseUrl.trim(),
         model: form.model.trim(),
@@ -285,7 +285,7 @@ export function SettingsPage() {
 
   // Only the hotkey is sent, so unsaved form edits are neither saved nor reset.
   const saveShortcut = async (key: ShortcutKey, hotkey: string) => {
-    const next = await window.typeless.setSettings({ [key]: hotkey });
+    const next = await window.openpood.setSettings({ [key]: hotkey });
     setHotkeys({
       hotkey: next.hotkey,
       rawDictateHotkey: next.rawDictateHotkey,
@@ -300,7 +300,7 @@ export function SettingsPage() {
     setSaving(true);
     setMessage({ text: "กำลังบันทึก…", kind: "idle" });
     try {
-      const next = await window.typeless.setSettings({
+      const next = await window.openpood.setSettings({
         ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
         apiBaseUrl: form.apiBaseUrl.trim(),
         model: form.model.trim(),

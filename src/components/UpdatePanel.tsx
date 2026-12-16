@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 import { icons } from '../lib/icons';
 
 const LABELS: Record<UpdatePhase, string> = {
-  // The Tauri build has no updater yet (src/lib/typeless.ts always reports
+  // The Tauri build has no updater yet (src/lib/openpood.ts always reports
   // "disabled"), so this must not claim that a check ran.
   disabled: 'ยังไม่เปิดการเช็กอัปเดตในแอป',
   idle: 'ยังไม่ได้เช็กในรอบนี้',
@@ -37,11 +37,11 @@ export function UpdatePanel() {
   useEffect(() => {
     let active = true;
     let receivedEvent = false;
-    const unsubscribe = window.typeless.onUpdateStatus((next) => {
+    const unsubscribe = window.openpood.onUpdateStatus((next) => {
       receivedEvent = true;
       if (active) setStatus(next);
     });
-    void window.typeless.getUpdateStatus().then((next) => {
+    void window.openpood.getUpdateStatus().then((next) => {
       if (active && !receivedEvent) setStatus(next);
     }).catch(() => { if (active) setBridgeError('โหลดข้อมูลอัปเดตไม่สำเร็จ เปิดหน้านี้ใหม่เพื่อลองอีกครั้ง'); });
     return () => { active = false; unsubscribe(); };
@@ -87,13 +87,13 @@ export function UpdatePanel() {
           {live && (
             <div className="flex flex-wrap gap-2">
               {status.phase !== 'downloaded' && status.phase !== 'installing' && (
-                <button type="button" className={`${BTN} quiet-outline-btn`} disabled={working} onClick={() => void run(() => window.typeless.checkForUpdates())}>
+                <button type="button" className={`${BTN} quiet-outline-btn`} disabled={working} onClick={() => void run(() => window.openpood.checkForUpdates())}>
                   <Icon svg={icons.refresh} />
                   <span>เช็กอัปเดต</span>
                 </button>
               )}
-              {(status.phase === 'available' || (status.phase === 'error' && status.version)) && <button type="button" className={BTN} disabled={working} onClick={() => void run(() => window.typeless.downloadUpdate())}>{status.phase === 'error' ? 'ดาวน์โหลดอีกครั้ง' : 'ดาวน์โหลดอัปเดต'}</button>}
-              {status.phase === 'downloaded' && <button type="button" className={BTN} disabled={working || status.busy} onClick={() => void run(() => window.typeless.installUpdate())}>Restart &amp; Update</button>}
+              {(status.phase === 'available' || (status.phase === 'error' && status.version)) && <button type="button" className={BTN} disabled={working} onClick={() => void run(() => window.openpood.downloadUpdate())}>{status.phase === 'error' ? 'ดาวน์โหลดอีกครั้ง' : 'ดาวน์โหลดอัปเดต'}</button>}
+              {status.phase === 'downloaded' && <button type="button" className={BTN} disabled={working || status.busy} onClick={() => void run(() => window.openpood.installUpdate())}>Restart &amp; Update</button>}
             </div>
           )}
         </div>

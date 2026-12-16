@@ -72,8 +72,8 @@ export function DictionaryPage({
     let active = true;
     setLoadFailed(false);
     void Promise.all([
-      window.typeless.listDictionary(),
-      window.typeless.listCorrections(),
+      window.openpood.listDictionary(),
+      window.openpood.listCorrections(),
     ])
       .then(([nextWords, nextCorrections]) => {
         if (!active) return;
@@ -88,16 +88,16 @@ export function DictionaryPage({
         setError(LOAD_ERROR);
       });
 
-    void window.typeless
+    void window.openpood
       .getSettings()
       .then((nextSettings) => {
         if (!active) return;
         setSettings(nextSettings);
         if (
           nextSettings.apiBaseUrl.toLowerCase().includes("openrouter.ai") &&
-          typeof window.typeless.fetchOpenRouterModels === "function"
+          typeof window.openpood.fetchOpenRouterModels === "function"
         ) {
-          void window.typeless
+          void window.openpood
             .fetchOpenRouterModels()
             .then((nextCatalog) => {
               if (active) setCatalog(nextCatalog);
@@ -185,7 +185,7 @@ export function DictionaryPage({
       const nextWords = mergeUniqueWords(words, incomingWords);
       const wordsChanged = nextWords.length !== words.length;
       if (wordsChanged) {
-        setWords(await window.typeless.setDictionary(nextWords));
+        setWords(await window.openpood.setDictionary(nextWords));
       }
 
       if (incomingVariants.length > 0) {
@@ -199,7 +199,7 @@ export function DictionaryPage({
           undefined,
           spaceBetween,
         );
-        setCorrections(await window.typeless.setCorrections(nextCorrections));
+        setCorrections(await window.openpood.setCorrections(nextCorrections));
       }
 
       setWordInput("");
@@ -256,14 +256,14 @@ export function DictionaryPage({
         item.word,
         editSpaceBetween,
       );
-      setCorrections(await window.typeless.setCorrections(nextCorrections));
+      setCorrections(await window.openpood.setCorrections(nextCorrections));
 
       // Keep the word in `words` if it was already there, or if all variants were removed
       // so the entry stays visible as a vocabulary hint instead of disappearing.
       if (item.inWords || nextVariants.length === 0) {
         const withoutOld = item.word !== nextTarget ? words.filter((w) => w.trim() !== item.word) : words;
         const nextWords = mergeUniqueWords(withoutOld, [nextTarget]);
-        setWords(await window.typeless.setDictionary(nextWords));
+        setWords(await window.openpood.setDictionary(nextWords));
       }
 
       cancelEdit();
@@ -283,10 +283,10 @@ export function DictionaryPage({
     try {
       const next = removeDictionaryItem(words, corrections, item.word);
       if (next.words.length !== words.length) {
-        setWords(await window.typeless.setDictionary(next.words));
+        setWords(await window.openpood.setDictionary(next.words));
       }
       if (next.corrections.length !== corrections.length) {
-        setCorrections(await window.typeless.setCorrections(next.corrections));
+        setCorrections(await window.openpood.setCorrections(next.corrections));
       }
       if (editingWord === item.word) cancelEdit();
       showStatus(`ลบ “${item.word}” แล้ว`);

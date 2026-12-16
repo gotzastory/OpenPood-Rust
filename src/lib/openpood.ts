@@ -29,7 +29,7 @@ function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
   };
 }
 
-export const typeless = {
+export const openpood = {
   /** Cancels the run started with the same `requestId`, even if it has not reached the backend yet. */
   cancelTranscription: (requestId: string): Promise<void> =>
     invoke("cancel_transcription", { requestId }),
@@ -115,8 +115,8 @@ export const typeless = {
     onEvent<LocalModelProgress>("local-model:progress", callback),
 };
 
-export type TypelessApi = typeof typeless;
+export type OpenPoodApi = typeof openpood;
 
-export function installTypelessBridge(): void {
-  window.typeless = typeless;
+export function installOpenPoodBridge(): void {
+  window.openpood = openpood;
 }

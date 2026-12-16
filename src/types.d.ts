@@ -1,4 +1,4 @@
-import type { TypelessApi } from './lib/typeless';
+import type { OpenPoodApi } from './lib/openpood';
 
 export type SttEngine = "cloud" | "local";
 
@@ -178,6 +178,6 @@ export interface AppProfile {
 
 declare global {
   interface Window {
-    typeless: TypelessApi;
+    openpood: OpenPoodApi;
   }
 }

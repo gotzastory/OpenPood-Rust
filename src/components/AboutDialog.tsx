@@ -10,7 +10,7 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
     const dialog = dialogRef.current;
     dialog?.showModal();
     let active = true;
-    void window.typeless.getUpdateStatus()
+    void window.openpood.getUpdateStatus()
       .then((status) => { if (active) setVersion(status.currentVersion); })
       .catch(() => undefined);
     return () => {
