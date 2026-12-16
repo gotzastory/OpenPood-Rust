@@ -1,4 +1,5 @@
 import { icons } from "../lib/icons";
+import { formatThaiTime } from "../lib/thaiDate";
 import { Icon } from "./Icon";
 import type { HistoryEntry } from "../types";
 
@@ -45,7 +46,7 @@ export function HistoryEntryCard({
     >
       <div className="history-entry-time flex shrink-0 flex-col gap-0.5">
         <time className="text-sm font-semibold tabular-nums" dateTime={date.toISOString()}>
-          {date.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}
+          {formatThaiTime(date)}
         </time>
         <span className="text-xs text-secondary">{dayLabel}</span>
       </div>
