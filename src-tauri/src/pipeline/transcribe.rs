@@ -621,17 +621,21 @@ async fn gemini_transcribe(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
+        probe_transcription, transcribe_audio,
         build_stt_multipart_plan, is_openrouter_multimodal_audio_model,
         is_openrouter_multimodal_audio_model_with_catalog, looks_wrong_language,
         strip_special_tokens, supports_whisper_prompt, supports_whisper_prompt_with_catalog,
     };
     use crate::pipeline::openrouter_models::{OpenRouterCatalog, OpenRouterModelItem};
     use crate::storage::settings::{AppSettings, ComputeDevice, SttEngine};
+    use crate::runtime::{CANCELLED_MSG, ELEVENLABS_API_BASE, GEMINI_API_BASE};
     use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
+    pub(crate) fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
         AppSettings {
             api_key: "sk-test".into(),
             api_base_url: base_url.into(),
@@ -785,5 +789,149 @@ mod tests {
         ] {
             assert_eq!(strip_special_tokens(input), input, "input: {input:?}");
         }
+    }
+
+    const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+
+    pub(crate) fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().expect("client")
+    }
+
+    /// Loopback stand-in for an OpenAI-compatible provider: answers one connection
+    /// per body, then stops listening. Returns the base URL and the raw requests.
+    pub(crate) async fn serve(
+        bodies: Vec<&'static str>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/v1", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for body in bodies {
+                let (mut socket, _) = listener.accept().await.expect("accept");
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    let n = socket.read(&mut chunk).await.expect("read");
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        raw.len() >= end + 4 + length
+                    });
+                    if n == 0 || complete {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&raw).into_owned());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.expect("write");
+            }
+            requests
+        });
+        (url, server)
+    }
+
+    async fn transcribe_err(base: &str, model: &str, audio: &[u8], mime: &str, abort: bool) -> String {
+        let s = test_settings(base, model, "th");
+        transcribe_audio(&client(), audio, mime, &s, "", &AtomicBool::new(abort))
+            .await
+            .expect_err("must fail before any network traffic")
+            .to_string()
+    }
+
+    // `abort = true` stops every provider before it sends anything.
+    #[tokio::test]
+    async fn routes_each_provider_and_passes_cancel_through_verbatim() {
+        let big = vec![0u8; 18 * 1024 * 1024 + 1];
+        // Only the multipart providers validate the mime type.
+        let bad = "not a mime";
+
+        let gemini = transcribe_err(GEMINI_API_BASE, "", &big, "audio/wav", true).await;
+        assert!(gemini.contains("Gemini inline upload"), "got: {gemini}");
+        assert_eq!(transcribe_err(GEMINI_API_BASE, "", &[1], bad, true).await, CANCELLED_MSG);
+
+        assert_eq!(transcribe_err(ELEVENLABS_API_BASE, "", &big, bad, true).await, "invalid audio mime");
+        assert_eq!(transcribe_err(ELEVENLABS_API_BASE, "", &big, "audio/wav", true).await, CANCELLED_MSG);
+
+        let multimodal = "google/gemini-3.5-flash";
+        assert_eq!(transcribe_err(OPENROUTER, multimodal, &[1], bad, true).await, CANCELLED_MSG);
+        assert_eq!(
+            transcribe_err(OPENROUTER, "openai/whisper-1", &[1], bad, true).await,
+            "invalid audio mime"
+        );
+        assert_eq!(transcribe_err(OPENROUTER, "openai/whisper-1", &[1], "audio/wav", true).await, CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn missing_api_key_is_reported_before_any_provider_work() {
+        for base in [GEMINI_API_BASE, ELEVENLABS_API_BASE, OPENROUTER] {
+            let mut s = test_settings(base, "m", "th");
+            s.api_key = String::new();
+            let abort = AtomicBool::new(true);
+            let spoken = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+            let probe = probe_transcription(&client(), &[1], "audio/wav", &s, &abort).await;
+            for result in [spoken, probe] {
+                assert_eq!(result.expect_err("no key").to_string(), "ยังไม่ได้ตั้งค่า API key ในหน้า Settings");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_sends_bearer_key_and_strips_special_tokens() {
+        let (url, server) = serve(vec![r#"{"text":"<|en|> hello "}"#]).await;
+        let s = test_settings(&url, "whisper-1", "en");
+        let text = transcribe_audio(&client(), &[1], "audio/webm;codecs=opus", &s, "", &AtomicBool::new(false))
+            .await
+            .expect("transcript");
+        assert_eq!(text, "hello");
+
+        let requests = server.await.expect("server");
+        assert!(requests[0].starts_with("POST /v1/audio/transcriptions HTTP/1.1"));
+        assert!(requests[0].to_ascii_lowercase().contains("authorization: bearer sk-test"));
+        assert!(requests[0].contains("filename=\"audio.webm\""));
+        assert!(!requests[0].lines().next().unwrap().contains("sk-test"));
+    }
+
+    #[tokio::test]
+    async fn empty_transcript_passes_the_probe_but_fails_real_speech() {
+        let (url, server) = serve(vec![r#"{"text":""}"#, r#"{"text":""}"#]).await;
+        let s = test_settings(&url, "whisper-1", "th");
+        let abort = AtomicBool::new(false);
+        let probe = probe_transcription(&client(), &[1], "audio/wav", &s, &abort).await;
+        assert_eq!(probe.expect("probe"), "");
+        let spoken = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+        assert_eq!(
+            spoken.expect_err("empty").to_string(),
+            "Transcription API ส่งผลลัพธ์ไม่ถูกต้องหรือยาวเกินขีดจำกัด"
+        );
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn wrong_language_is_retried_once_in_thai_unless_english() {
+        const VIET: &str = r#"{"text":"Chưa chị, hãy nảy"}"#;
+        let abort = AtomicBool::new(false);
+
+        // A third request would fail: the server stops listening after two.
+        let (url, server) = serve(vec![VIET, VIET]).await;
+        let s = test_settings(&url, "whisper-1", "");
+        let text = transcribe_audio(&client(), &[1], "audio/wav", &s, "Pood", &abort).await;
+        assert_eq!(text.expect("second answer is kept"), "Chưa chị, hãy nảy");
+        let requests = server.await.expect("server");
+        assert!(requests[1].contains("name=\"language\"\r\n\r\nth"));
+        assert_eq!(requests[1].matches("Pood ").count(), requests[0].matches("Pood ").count() + 1);
+
+        let (url, server) = serve(vec![VIET]).await;
+        let s = test_settings(&url, "whisper-1", "en");
+        let text = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+        assert_eq!(text.expect("no retry"), "Chưa chị, hãy nảy");
+        assert_eq!(server.await.expect("server").len(), 1);
     }
 }
