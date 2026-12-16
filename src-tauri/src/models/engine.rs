@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -176,19 +176,18 @@ impl LocalSttBackend for WhisperEngine {
                 ComputeDevice::Auto => None,
             };
 
-            let (mut ctx, mut active_backend) = if let Some((handle, backend)) =
-                manager.get_loaded_handle(&req.model_id, required_backend)
-            {
-                if let Ok(ctx) = handle.downcast::<WhisperContext>() {
-                    (ctx, backend)
-                } else {
+            let cached = manager
+                .get_loaded_handle(&req.model_id, required_backend)
+                .and_then(|(handle, backend)| {
+                    Some((handle.downcast::<WhisperContext>().ok()?, backend))
+                });
+            let (ctx, active_backend) = match cached {
+                Some(loaded) => loaded,
+                None => {
+                    // Single-slot VRAM guard: drop any previous context before loading.
                     manager.unload_model();
                     load_with_fallback(&manager, &req.model_id, &model_path, req.compute_device)?
                 }
-            } else {
-                // Single-slot VRAM guard: drop any previous context before loading.
-                manager.unload_model();
-                load_with_fallback(&manager, &req.model_id, &model_path, req.compute_device)?
             };
 
             let res = WhisperEngine::run_inference(
@@ -214,15 +213,13 @@ impl LocalSttBackend for WhisperEngine {
                             .map_err(|cpu_err| {
                                 format!("รันบน Vulkan GPU ไม่สำเร็จ ({err}) และสลับ CPU ไม่สำเร็จ ({cpu_err})")
                             })?;
-                        manager.set_loaded_slot(
-                            req.model_id.clone(),
-                            "cpu".to_string(),
+                        let (ctx, _) = install(
+                            &manager,
+                            &req.model_id,
+                            "cpu",
                             Some(format!("รันบน Vulkan GPU ไม่สำเร็จ สลับใช้ CPU อัตโนมัติ ({err})")),
-                            cpu_ctx.clone(),
+                            cpu_ctx,
                         );
-                        ctx = cpu_ctx;
-                        active_backend = "cpu".to_string();
-                        let _ = active_backend;
                         let abort_for_cpu = req.abort.clone();
                         WhisperEngine::run_inference(
                             &ctx,
@@ -249,6 +246,23 @@ impl LocalSttBackend for WhisperEngine {
     }
 }
 
+/// Stores a freshly loaded context in the single model slot.
+fn install(
+    manager: &ModelManager,
+    model_id: &str,
+    backend: &str,
+    fallback_reason: Option<String>,
+    ctx: Arc<WhisperContext>,
+) -> (Arc<WhisperContext>, String) {
+    manager.set_loaded_slot(
+        model_id.to_string(),
+        backend.to_string(),
+        fallback_reason,
+        ctx.clone(),
+    );
+    (ctx, backend.to_string())
+}
+
 fn load_with_fallback(
     manager: &ModelManager,
     model_id: &str,
@@ -259,13 +273,7 @@ fn load_with_fallback(
         ComputeDevice::Cpu => {
             let ctx = WhisperEngine::load_context(model_path, false)
                 .map_err(|e| format!("โหลดโมเดลบน CPU ไม่สำเร็จ: {e}"))?;
-            manager.set_loaded_slot(
-                model_id.to_string(),
-                "cpu".to_string(),
-                None,
-                ctx.clone(),
-            );
-            Ok((ctx, "cpu".to_string()))
+            Ok(install(manager, model_id, "cpu", None, ctx))
         }
         ComputeDevice::Gpu => {
             if !WhisperEngine::vulkan_available() {
@@ -273,49 +281,26 @@ fn load_with_fallback(
             }
             let ctx = WhisperEngine::load_context(model_path, true)
                 .map_err(|e| format!("โหลดโมเดลบน Vulkan GPU ไม่สำเร็จ: {e}"))?;
-            manager.set_loaded_slot(
-                model_id.to_string(),
-                "vulkan".to_string(),
-                None,
-                ctx.clone(),
-            );
-            Ok((ctx, "vulkan".to_string()))
+            Ok(install(manager, model_id, "vulkan", None, ctx))
         }
         ComputeDevice::Auto => {
             if WhisperEngine::vulkan_available() {
                 match WhisperEngine::load_context(model_path, true) {
-                    Ok(ctx) => {
-                        manager.set_loaded_slot(
-                            model_id.to_string(),
-                            "vulkan".to_string(),
-                            None,
-                            ctx.clone(),
-                        );
-                        return Ok((ctx, "vulkan".to_string()));
-                    }
+                    Ok(ctx) => return Ok(install(manager, model_id, "vulkan", None, ctx)),
                     Err(gpu_err) => {
                         let ctx = WhisperEngine::load_context(model_path, false).map_err(|e| {
                             format!("โหลดโมเดลไม่สำเร็จทั้ง GPU ({gpu_err}) และ CPU ({e})")
                         })?;
-                        manager.set_loaded_slot(
-                            model_id.to_string(),
-                            "cpu".to_string(),
-                            Some(format!("โหลด Vulkan GPU ไม่สำเร็จ สลับใช้ CPU อัตโนมัติ ({gpu_err})")),
-                            ctx.clone(),
-                        );
-                        return Ok((ctx, "cpu".to_string()));
+                        let reason =
+                            format!("โหลด Vulkan GPU ไม่สำเร็จ สลับใช้ CPU อัตโนมัติ ({gpu_err})");
+                        return Ok(install(manager, model_id, "cpu", Some(reason), ctx));
                     }
                 }
             }
             let ctx = WhisperEngine::load_context(model_path, false)
                 .map_err(|e| format!("โหลดโมเดลบน CPU ไม่สำเร็จ: {e}"))?;
-            manager.set_loaded_slot(
-                model_id.to_string(),
-                "cpu".to_string(),
-                Some("ไม่พบอุปกรณ์ Vulkan GPU ใช้โหมด CPU อัตโนมัติ".to_string()),
-                ctx.clone(),
-            );
-            Ok((ctx, "cpu".to_string()))
+            let reason = "ไม่พบอุปกรณ์ Vulkan GPU ใช้โหมด CPU อัตโนมัติ".to_string();
+            Ok(install(manager, model_id, "cpu", Some(reason), ctx))
         }
     }
 }
@@ -383,147 +368,65 @@ impl LocalSttBackend for OnnxEngine {
             ));
         }
 
+        let manager = self.manager.clone();
         match self.engine_kind {
             EngineKind::PaxaOnnx => {
-                let manager = self.manager.clone();
-                let bundle_dir = manager.bundle_dir(model.id);
-                let model_id = req.model_id.clone();
-                tokio::task::spawn_blocking(move || -> Result<String, String> {
-                    let sessions_arc: Arc<parking_lot::Mutex<PaxaSessions>> =
-                        if let Some((handle, _backend)) =
-                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
-                        {
-                            if let Ok(s) = handle.downcast::<parking_lot::Mutex<PaxaSessions>>() {
-                                s
-                            } else {
-                                manager.unload_model();
-                                let loaded = Arc::new(parking_lot::Mutex::new(
-                                    PaxaSessions::load(&bundle_dir)?,
-                                ));
-                                manager.set_loaded_slot(
-                                    model_id.clone(),
-                                    "onnx-cpu".to_string(),
-                                    None,
-                                    loaded.clone(),
-                                );
-                                loaded
-                            }
-                        } else {
-                            // Single-slot memory guard: drop any previous model before loading.
-                            manager.unload_model();
-                            let loaded = Arc::new(parking_lot::Mutex::new(
-                                PaxaSessions::load(&bundle_dir)?,
-                            ));
-                            manager.set_loaded_slot(
-                                model_id.clone(),
-                                "onnx-cpu".to_string(),
-                                None,
-                                loaded.clone(),
-                            );
-                            loaded
-                        };
-
-                    let mut guard = sessions_arc.lock();
-                    guard.transcribe(&req.samples, &req.abort)
-                })
-                .await
-                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
+                run_onnx(manager, req, PaxaSessions::load, PaxaSessions::transcribe).await
             }
             EngineKind::FastConformerOnnx => {
-                let manager = self.manager.clone();
-                let bundle_dir = manager.bundle_dir(model.id);
-                let model_id = req.model_id.clone();
-                tokio::task::spawn_blocking(move || -> Result<String, String> {
-                    let sessions_arc: Arc<parking_lot::Mutex<FastConformerSessions>> =
-                        if let Some((handle, _backend)) =
-                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
-                        {
-                            if let Ok(s) =
-                                handle.downcast::<parking_lot::Mutex<FastConformerSessions>>()
-                            {
-                                s
-                            } else {
-                                manager.unload_model();
-                                let loaded = Arc::new(parking_lot::Mutex::new(
-                                    FastConformerSessions::load(&bundle_dir)?,
-                                ));
-                                manager.set_loaded_slot(
-                                    model_id.clone(),
-                                    "onnx-cpu".to_string(),
-                                    None,
-                                    loaded.clone(),
-                                );
-                                loaded
-                            }
-                        } else {
-                            manager.unload_model();
-                            let loaded = Arc::new(parking_lot::Mutex::new(
-                                FastConformerSessions::load(&bundle_dir)?,
-                            ));
-                            manager.set_loaded_slot(
-                                model_id.clone(),
-                                "onnx-cpu".to_string(),
-                                None,
-                                loaded.clone(),
-                            );
-                            loaded
-                        };
-
-                    let mut guard = sessions_arc.lock();
-                    guard.transcribe(&req.samples, &req.abort)
-                })
+                run_onnx(
+                    manager,
+                    req,
+                    FastConformerSessions::load,
+                    FastConformerSessions::transcribe,
+                )
                 .await
-                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
             }
             EngineKind::VisaiOnnx => {
-                let manager = self.manager.clone();
-                let bundle_dir = manager.bundle_dir(model.id);
-                let model_id = req.model_id.clone();
-                tokio::task::spawn_blocking(move || -> Result<String, String> {
-                    let sessions_arc: Arc<parking_lot::Mutex<VisaiSessions>> =
-                        if let Some((handle, _backend)) =
-                            manager.get_loaded_handle(&model_id, Some("onnx-cpu"))
-                        {
-                            if let Ok(s) = handle.downcast::<parking_lot::Mutex<VisaiSessions>>() {
-                                s
-                            } else {
-                                manager.unload_model();
-                                let loaded = Arc::new(parking_lot::Mutex::new(
-                                    VisaiSessions::load(&bundle_dir)?,
-                                ));
-                                manager.set_loaded_slot(
-                                    model_id.clone(),
-                                    "onnx-cpu".to_string(),
-                                    None,
-                                    loaded.clone(),
-                                );
-                                loaded
-                            }
-                        } else {
-                            manager.unload_model();
-                            let loaded = Arc::new(parking_lot::Mutex::new(
-                                VisaiSessions::load(&bundle_dir)?,
-                            ));
-                            manager.set_loaded_slot(
-                                model_id.clone(),
-                                "onnx-cpu".to_string(),
-                                None,
-                                loaded.clone(),
-                            );
-                            loaded
-                        };
-
-                    let mut guard = sessions_arc.lock();
-                    guard.transcribe(&req.samples, &req.abort)
-                })
-                .await
-                .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
+                run_onnx(manager, req, VisaiSessions::load, VisaiSessions::transcribe).await
             }
             EngineKind::WhisperGgml => {
                 Err("โมเดล Whisper ต้องรันผ่าน WhisperEngine".to_string())
             }
         }
     }
+}
+
+/// Runs one ONNX backend on a blocking thread, reusing its sessions while they
+/// stay in the single model slot.
+async fn run_onnx<S: Send + 'static>(
+    manager: Arc<ModelManager>,
+    req: LocalTranscribeRequest,
+    load: fn(&Path) -> Result<S, String>,
+    transcribe: fn(&mut S, &[f32], &AtomicBool) -> Result<String, String>,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let cached = manager
+            .get_loaded_handle(&req.model_id, Some("onnx-cpu"))
+            .and_then(|(handle, _)| handle.downcast::<parking_lot::Mutex<S>>().ok());
+        let sessions = match cached {
+            Some(sessions) => sessions,
+            None => {
+                // Single-slot memory guard: drop any previous model before loading.
+                manager.unload_model();
+                let loaded = Arc::new(parking_lot::Mutex::new(load(
+                    &manager.bundle_dir(&req.model_id),
+                )?));
+                manager.set_loaded_slot(
+                    req.model_id.clone(),
+                    "onnx-cpu".to_string(),
+                    None,
+                    loaded.clone(),
+                );
+                loaded
+            }
+        };
+
+        let mut guard = sessions.lock();
+        transcribe(&mut guard, &req.samples, &req.abort)
+    })
+    .await
+    .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
 }
 
 /// Top-level local STT backend dispatcher routing requests by `CatalogModel.engine_kind`.

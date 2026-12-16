@@ -453,14 +453,12 @@ impl ModelManager {
 
         if self.is_model_installed(model) {
             let info = self.info_for(model, false);
-            emit(LocalModelProgress {
-                model_id: model.id.to_string(),
-                state: LocalModelProgressState::Ready,
-                downloaded_bytes: model.size_bytes,
-                total_bytes: model.size_bytes,
-                speed_bps: 0,
-                error: None,
-            });
+            emit(progress(
+                model,
+                LocalModelProgressState::Ready,
+                model.size_bytes,
+                model.size_bytes,
+            ));
             return Ok(info);
         }
 
@@ -488,14 +486,7 @@ impl ModelManager {
                     (required_bytes / (1024 * 1024)).max(1),
                     available / (1024 * 1024)
                 );
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: existing_total,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
+                emit(failed(model, existing_total, total_bytes, &err));
                 return Err(err);
             }
         }
@@ -505,14 +496,12 @@ impl ModelManager {
         let mut completed_prior_bytes: u64 = 0;
         let mut last_emit = Instant::now();
 
-        emit(LocalModelProgress {
-            model_id: model.id.to_string(),
-            state: LocalModelProgressState::Downloading,
-            downloaded_bytes: existing_total,
+        emit(progress(
+            model,
+            LocalModelProgressState::Downloading,
+            existing_total,
             total_bytes,
-            speed_bps: 0,
-            error: None,
-        });
+        ));
 
         for (artifact, url) in model.artifacts.iter().zip(urls.iter()) {
             let part_path = self.artifact_part_path(model, artifact)?;
@@ -529,14 +518,12 @@ impl ModelManager {
                 let resp = send_following_redirects(http, url, existing_len)
                     .await
                     .map_err(|err| {
-                        emit(LocalModelProgress {
-                            model_id: model.id.to_string(),
-                            state: LocalModelProgressState::Error,
-                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                        emit(failed(
+                            model,
+                            completed_prior_bytes + artifact_downloaded,
                             total_bytes,
-                            speed_bps: 0,
-                            error: Some(err.clone()),
-                        });
+                            &err,
+                        ));
                         err
                     })?;
 
@@ -553,14 +540,12 @@ impl ModelManager {
                         .map_err(|e| format!("สร้างไฟล์ชั่วคราวไม่สำเร็จ: {e}"))?
                 } else {
                     let err = format!("เซิร์ฟเวอร์ตอบกลับผิดปกติ (HTTP {})", status.as_u16());
-                    emit(LocalModelProgress {
-                        model_id: model.id.to_string(),
-                        state: LocalModelProgressState::Error,
-                        downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                    emit(failed(
+                        model,
+                        completed_prior_bytes + artifact_downloaded,
                         total_bytes,
-                        speed_bps: 0,
-                        error: Some(err.clone()),
-                    });
+                        &err,
+                    ));
                     return Err(err);
                 };
 
@@ -569,40 +554,34 @@ impl ModelManager {
                     if cancel_flag.load(Ordering::SeqCst) {
                         let _ = file.flush();
                         let err = "ยกเลิกการดาวน์โหลดแล้ว".to_string();
-                        emit(LocalModelProgress {
-                            model_id: model.id.to_string(),
-                            state: LocalModelProgressState::Cancelled,
-                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                        emit(progress(
+                            model,
+                            LocalModelProgressState::Cancelled,
+                            completed_prior_bytes + artifact_downloaded,
                             total_bytes,
-                            speed_bps: 0,
-                            error: None,
-                        });
+                        ));
                         return Err(err);
                     }
 
                     let chunk = chunk_res.map_err(|e| {
                         let err = format!("การดาวน์โหลดขัดข้องกลางทาง: {e}");
-                        emit(LocalModelProgress {
-                            model_id: model.id.to_string(),
-                            state: LocalModelProgressState::Error,
-                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                        emit(failed(
+                            model,
+                            completed_prior_bytes + artifact_downloaded,
                             total_bytes,
-                            speed_bps: 0,
-                            error: Some(err.clone()),
-                        });
+                            &err,
+                        ));
                         err
                     })?;
 
                     file.write_all(&chunk).map_err(|e| {
                         let err = format!("เขียนไฟล์โมเดลลงดิสก์ไม่สำเร็จ: {e}");
-                        emit(LocalModelProgress {
-                            model_id: model.id.to_string(),
-                            state: LocalModelProgressState::Error,
-                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
+                        emit(failed(
+                            model,
+                            completed_prior_bytes + artifact_downloaded,
                             total_bytes,
-                            speed_bps: 0,
-                            error: Some(err.clone()),
-                        });
+                            &err,
+                        ));
                         err
                     })?;
 
@@ -614,12 +593,13 @@ impl ModelManager {
                         let elapsed_sec = started_at.elapsed().as_secs_f64().max(0.001);
                         let speed_bps = (session_downloaded as f64 / elapsed_sec) as u64;
                         emit(LocalModelProgress {
-                            model_id: model.id.to_string(),
-                            state: LocalModelProgressState::Downloading,
-                            downloaded_bytes: completed_prior_bytes + artifact_downloaded,
-                            total_bytes,
                             speed_bps,
-                            error: None,
+                            ..progress(
+                                model,
+                                LocalModelProgressState::Downloading,
+                                completed_prior_bytes + artifact_downloaded,
+                                total_bytes,
+                            )
                         });
                         last_emit = Instant::now();
                     }
@@ -633,25 +613,21 @@ impl ModelManager {
         }
 
         if cancel_flag.load(Ordering::SeqCst) {
-            emit(LocalModelProgress {
-                model_id: model.id.to_string(),
-                state: LocalModelProgressState::Cancelled,
-                downloaded_bytes: completed_prior_bytes,
+            emit(progress(
+                model,
+                LocalModelProgressState::Cancelled,
+                completed_prior_bytes,
                 total_bytes,
-                speed_bps: 0,
-                error: None,
-            });
+            ));
             return Err("ยกเลิกการดาวน์โหลดแล้ว".to_string());
         }
 
-        emit(LocalModelProgress {
-            model_id: model.id.to_string(),
-            state: LocalModelProgressState::Verifying,
-            downloaded_bytes: completed_prior_bytes,
+        emit(progress(
+            model,
+            LocalModelProgressState::Verifying,
+            completed_prior_bytes,
             total_bytes,
-            speed_bps: 0,
-            error: None,
-        });
+        ));
 
         // Verify exact byte size and SHA-256 for every artifact before committing any file.
         for artifact in model.artifacts {
@@ -663,14 +639,7 @@ impl ModelManager {
                     "ขนาดไฟล์โมเดล '{}' ไม่ตรงตามที่กำหนด (ได้ {} bytes, คาดหวัง {} bytes) ระบบได้ลบไฟล์ชั่วคราวแล้ว กรุณาดาวน์โหลดใหม่อีกครั้ง",
                     artifact.local_name, actual_len, artifact.size_bytes
                 );
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: 0,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
+                emit(failed(model, 0, total_bytes, &err));
                 return Err(err);
             }
 
@@ -686,14 +655,7 @@ impl ModelManager {
                     "ไฟล์โมเดล '{}' ที่ดาวน์โหลดไม่ผ่านการตรวจสอบความถูกต้อง (SHA-256 ไม่ตรง) ระบบได้ลบไฟล์ชั่วคราวแล้ว กรุณาดาวน์โหลดใหม่อีกครั้ง",
                     artifact.local_name
                 );
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: 0,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
+                emit(failed(model, 0, total_bytes, &err));
                 return Err(err);
             }
         }
@@ -712,29 +674,53 @@ impl ModelManager {
                 }
                 self.cleanup_failed_download(model);
                 let err = format!("ย้ายไฟล์โมเดลที่ตรวจสอบแล้วไม่สำเร็จ: {e}");
-                emit(LocalModelProgress {
-                    model_id: model.id.to_string(),
-                    state: LocalModelProgressState::Error,
-                    downloaded_bytes: 0,
-                    total_bytes,
-                    speed_bps: 0,
-                    error: Some(err.clone()),
-                });
+                emit(failed(model, 0, total_bytes, &err));
                 return Err(err);
             }
             promoted.push(final_path);
         }
 
-        emit(LocalModelProgress {
-            model_id: model.id.to_string(),
-            state: LocalModelProgressState::Ready,
-            downloaded_bytes: total_bytes,
+        emit(progress(
+            model,
+            LocalModelProgressState::Ready,
             total_bytes,
-            speed_bps: 0,
-            error: None,
-        });
+            total_bytes,
+        ));
 
         Ok(self.info_for(model, false))
+    }
+}
+
+fn progress(
+    model: &CatalogModel,
+    state: LocalModelProgressState,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+) -> LocalModelProgress {
+    LocalModelProgress {
+        model_id: model.id.to_string(),
+        state,
+        downloaded_bytes,
+        total_bytes,
+        speed_bps: 0,
+        error: None,
+    }
+}
+
+fn failed(
+    model: &CatalogModel,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    err: &str,
+) -> LocalModelProgress {
+    LocalModelProgress {
+        error: Some(err.to_string()),
+        ..progress(
+            model,
+            LocalModelProgressState::Error,
+            downloaded_bytes,
+            total_bytes,
+        )
     }
 }
 
@@ -1070,6 +1056,138 @@ mod tests {
         assert_eq!(last_state, Some(LocalModelProgressState::Cancelled));
         assert!(mgr.part_path("small-q5_1").exists());
         assert!(!mgr.model_path("small-q5_1").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    async fn spawn_not_found_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 2048];
+                let _ = sock.read(&mut req_buf).await;
+                let resp =
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        format!("http://{addr}/model.bin")
+    }
+
+    type EventRow = (LocalModelProgressState, u64, u64, Option<String>);
+
+    /// Runs one download and returns its result and every event except the
+    /// time-throttled progress ticks (the only events with a non-zero speed).
+    async fn run_and_record(
+        mgr: &ModelManager,
+        model: &CatalogModel,
+        urls: &[String],
+        cancel_on_start: bool,
+    ) -> (Result<(), String>, Vec<EventRow>) {
+        let mut rows = Vec::new();
+        let res = mgr
+            .download_from_urls(&Client::new(), model, urls, |ev| {
+                assert_eq!(ev.model_id, model.id);
+                if cancel_on_start && ev.state == LocalModelProgressState::Downloading {
+                    mgr.cancel_download(model.id);
+                }
+                if ev.speed_bps == 0 {
+                    rows.push((ev.state, ev.downloaded_bytes, ev.total_bytes, ev.error));
+                }
+            })
+            .await
+            .map(|_| ());
+        (res, rows)
+    }
+
+    #[tokio::test]
+    async fn download_event_sequences_are_stable() {
+        use LocalModelProgressState::{Cancelled, Downloading, Error, Ready, Verifying};
+        let dir = temp_models_dir("events");
+        let mgr = ModelManager::with_dir(dir.clone());
+        let payload = vec![0x21u8; 8 * 1024];
+        let len = payload.len() as u64;
+        let good = single_file_test_model(payload.len(), sha256_hex(&payload));
+
+        // Success, then already installed.
+        let url = spawn_mock_server(payload.clone(), true, 0).await;
+        let (res, rows) = run_and_record(&mgr, &good, &[url], false).await;
+        assert_eq!(res, Ok(()));
+        assert_eq!(
+            rows,
+            vec![
+                (Downloading, 0, len, None),
+                (Verifying, len, len, None),
+                (Ready, len, len, None),
+            ]
+        );
+        let (res, rows) = run_and_record(&mgr, &good, &[String::new()], false).await;
+        assert_eq!(res, Ok(()));
+        assert_eq!(rows, vec![(Ready, len, len, None)]);
+        fs::remove_file(mgr.model_path(good.id)).unwrap();
+
+        // SHA-256 mismatch and size mismatch.
+        let bad_sha = single_file_test_model(
+            payload.len(),
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        );
+        let bad_size = single_file_test_model(payload.len() + 1, sha256_hex(&payload));
+        for model in [bad_sha, bad_size] {
+            let total = model.size_bytes;
+            let url = spawn_mock_server(payload.clone(), true, 0).await;
+            let (res, rows) = run_and_record(&mgr, &model, &[url], false).await;
+            assert_eq!(
+                rows,
+                vec![
+                    (Downloading, 0, total, None),
+                    (Verifying, len, total, None),
+                    (Error, 0, total, res.err()),
+                ]
+            );
+            assert!(!mgr.part_path(model.id).exists());
+        }
+
+        // Cancel mid-download: Cancelled carries no error but the call fails.
+        let url = spawn_mock_server(payload.clone(), true, 0).await;
+        let (res, rows) = run_and_record(&mgr, &good, &[url], true).await;
+        assert_eq!(res, Err("ยกเลิกการดาวน์โหลดแล้ว".to_string()));
+        assert_eq!(
+            rows,
+            vec![(Downloading, 0, len, None), (Cancelled, 0, len, None)]
+        );
+
+        // HTTP error on the second file counts the first file's bytes.
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([
+            ModelArtifact {
+                remote_path: "a.onnx",
+                local_name: "a.onnx",
+                size_bytes: len,
+                sha256: sha256_hex(&payload),
+            },
+            ModelArtifact {
+                remote_path: "b.onnx",
+                local_name: "b.onnx",
+                size_bytes: len,
+                sha256: sha256_hex(&payload),
+            },
+        ]));
+        let bundle = multi_file_test_model("test-events-404", artifacts);
+        let urls = [
+            spawn_mock_server(payload.clone(), true, 0).await,
+            spawn_not_found_server().await,
+        ];
+        let (res, rows) = run_and_record(&mgr, &bundle, &urls, false).await;
+        let err = "เซิร์ฟเวอร์ตอบกลับผิดปกติ (HTTP 404)".to_string();
+        assert_eq!(res, Err(err.clone()));
+        assert_eq!(
+            rows,
+            vec![
+                (Downloading, 0, 2 * len, None),
+                (Error, len, 2 * len, Some(err))
+            ]
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
