@@ -132,7 +132,7 @@ When restyling:
 3. Update onboarding accent tokens + selected-card mix in `src/styles/onboarding.css`.
 4. Grep `#0055ff`, `#2563eb`, `#eef4ff`, `brand-blue`, `text-blue` and retarget.
 5. Spot-check light + dark: Home, Settings, History, Dictionary, Onboarding, focus rings.
-6. Brand PNGs / ICO use ferrous orange `#F74C00` (`scripts/recolor_logo.py` from `*.blue.bak`; keep logo aspect ~3:1 for `.brand-logo`).
+6. Brand PNGs / ICO use ferrous orange `#F74C00` (keep logo aspect ~3:1 for `.brand-logo`).
 
 ## Out of scope here
 

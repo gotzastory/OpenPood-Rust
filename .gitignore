@@ -23,5 +23,5 @@ dist-ssr
 *.sln
 *.sw?
 
-# Logo recolor backups (scripts/recolor_logo.py)
+# Logo recolor backups
 *.blue.bak

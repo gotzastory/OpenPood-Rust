@@ -33,7 +33,6 @@ OpenPood-Rust/
 ├── .agents/skills/             # Canonical agent skills, incl. verify-openpood, verify-cancel-paste
 ├── .github/workflows/          # ci.yml, release.yml
 ├── release-notes/              # One vX.Y.Z.md per release; shown in the What's New dialog
-├── scripts/                    # Logo helper scripts (Python)
 ├── public/                     # Static assets
 ├── index.html                  # Single HTML entry for every window
 ├── package.json                # Frontend scripts and dependencies
