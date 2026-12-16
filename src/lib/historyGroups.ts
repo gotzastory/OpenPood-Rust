@@ -1,3 +1,4 @@
+import { formatThaiDate } from "./thaiDate";
 import type { HistoryEntry } from "../types";
 
 export interface HistoryDayGroup {
@@ -17,7 +18,7 @@ export function dayLabel(timestamp: number, now: number = Date.now()): string {
   if (dayKey(date) === dayKey(today)) return "วันนี้";
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
   if (dayKey(date) === dayKey(yesterday)) return "เมื่อวาน";
-  return date.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
+  return formatThaiDate(date);
 }
 
 /** Split an already-ordered page of entries into consecutive day groups (order kept). */

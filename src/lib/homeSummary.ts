@@ -1,4 +1,5 @@
 import { isElevenLabsProvider } from "./elevenlabs";
+import { formatThaiShortDate, formatThaiTime } from "./thaiDate";
 import type { AppSettings, HistoryEntry } from "../types";
 
 /** Rows shown in the Home "recent transcripts" card (Figma: 4 rows). */
@@ -51,7 +52,5 @@ export function recentTimeLabel(timestamp: number, now: number = Date.now()): st
     date.getFullYear() === today.getFullYear() &&
     date.getMonth() === today.getMonth() &&
     date.getDate() === today.getDate();
-  return sameDay
-    ? date.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
-    : date.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+  return sameDay ? formatThaiTime(date) : formatThaiShortDate(date);
 }
