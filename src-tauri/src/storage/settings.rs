@@ -29,14 +29,6 @@ fn default_local_model_id() -> String {
     DEFAULT_LOCAL_MODEL_ID.to_string()
 }
 
-fn default_local_idle_unload_sec() -> u32 {
-    300
-}
-
-fn default_true() -> bool {
-    true
-}
-
 pub fn sanitize_polish_custom_rules(raw: &str) -> String {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     normalized
@@ -46,144 +38,41 @@ pub fn sanitize_polish_custom_rules(raw: &str) -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppSettings {
-    pub api_key: String,
-    pub api_base_url: String,
-    pub model: String,
-    pub hotkey: String,
-    pub language: String,
-    pub mic_device_id: String,
-    pub launch_at_startup: bool,
-    pub play_sound: bool,
-    pub max_duration_sec: u32,
-    pub onboarding_completed: bool,
-    pub strip_fillers_enabled: bool,
-    #[serde(default = "default_true")]
-    pub thai_mai_yamok_enabled: bool,
-    #[serde(default = "default_true")]
-    pub allow_question_mark: bool,
-    pub ai_polish_enabled: bool,
-    #[serde(default)]
-    pub polish_custom_rules: String,
-    pub chat_model: String,
-    #[serde(default)]
-    pub raw_dictate_hotkey: String,
-    pub translate_hotkey: String,
-    pub translate_target_lang: String,
-    pub save_history: bool,
-    #[serde(default)]
-    pub stt_engine: SttEngine,
-    #[serde(default = "default_local_model_id")]
-    pub local_model_id: String,
-    #[serde(default)]
-    pub local_compute_device: ComputeDevice,
-    #[serde(default = "default_local_idle_unload_sec")]
-    pub local_idle_unload_sec: u32,
-    #[serde(default = "default_true")]
-    pub cloud_api_enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RendererSettings {
-    pub api_key: String,
-    pub has_api_key: bool,
-    pub api_base_url: String,
-    pub model: String,
-    pub hotkey: String,
-    pub language: String,
-    pub mic_device_id: String,
-    pub launch_at_startup: bool,
-    pub play_sound: bool,
-    pub max_duration_sec: u32,
-    pub onboarding_completed: bool,
-    pub strip_fillers_enabled: bool,
-    #[serde(default = "default_true")]
-    pub thai_mai_yamok_enabled: bool,
-    #[serde(default = "default_true")]
-    pub allow_question_mark: bool,
-    pub ai_polish_enabled: bool,
-    #[serde(default)]
-    pub polish_custom_rules: String,
-    pub chat_model: String,
-    #[serde(default)]
-    pub raw_dictate_hotkey: String,
-    pub translate_hotkey: String,
-    pub translate_target_lang: String,
-    pub save_history: bool,
-    #[serde(default)]
-    pub stt_engine: SttEngine,
-    #[serde(default = "default_local_model_id")]
-    pub local_model_id: String,
-    #[serde(default)]
-    pub local_compute_device: ComputeDevice,
-    #[serde(default = "default_local_idle_unload_sec")]
-    pub local_idle_unload_sec: u32,
-    #[serde(default = "default_true")]
-    pub cloud_api_enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StoredSettings {
-    #[serde(default)]
-    api_key_encrypted: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    api_key: Option<String>,
-    #[serde(flatten)]
-    rest: AppSettingsSansKey,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct AppSettingsSansKey {
-    api_base_url: String,
-    model: String,
-    hotkey: String,
-    language: String,
-    mic_device_id: String,
-    launch_at_startup: bool,
-    play_sound: bool,
-    max_duration_sec: u32,
-    onboarding_completed: bool,
-    strip_fillers_enabled: bool,
-    #[serde(default = "default_true")]
-    thai_mai_yamok_enabled: bool,
-    #[serde(default = "default_true")]
-    allow_question_mark: bool,
-    ai_polish_enabled: bool,
-    #[serde(default)]
-    polish_custom_rules: String,
-    chat_model: String,
-    #[serde(default)]
-    raw_dictate_hotkey: String,
-    translate_hotkey: String,
-    translate_target_lang: String,
-    save_history: bool,
-    #[serde(default)]
-    stt_engine: SttEngine,
-    #[serde(default = "default_local_model_id")]
-    local_model_id: String,
-    #[serde(default)]
-    local_compute_device: ComputeDevice,
-    #[serde(default = "default_local_idle_unload_sec")]
-    local_idle_unload_sec: u32,
-    #[serde(default = "default_true")]
-    cloud_api_enabled: bool,
+pub struct AppSettings {
+    /// Decrypted key, in memory only: never written by serde.
+    #[serde(skip)]
+    pub api_key: String,
+    pub api_base_url: String,
+    pub model: String,
+    pub hotkey: String,
+    pub language: String,
+    pub mic_device_id: String,
+    pub launch_at_startup: bool,
+    pub play_sound: bool,
+    pub max_duration_sec: u32,
+    pub onboarding_completed: bool,
+    pub strip_fillers_enabled: bool,
+    pub thai_mai_yamok_enabled: bool,
+    pub allow_question_mark: bool,
+    pub ai_polish_enabled: bool,
+    pub polish_custom_rules: String,
+    pub chat_model: String,
+    pub raw_dictate_hotkey: String,
+    pub translate_hotkey: String,
+    pub translate_target_lang: String,
+    pub save_history: bool,
+    pub stt_engine: SttEngine,
+    pub local_model_id: String,
+    pub local_compute_device: ComputeDevice,
+    pub local_idle_unload_sec: u32,
+    pub cloud_api_enabled: bool,
 }
 
-impl Default for AppSettingsSansKey {
+impl Default for AppSettings {
     fn default() -> Self {
-        default_stored().rest
-    }
-}
-
-fn default_stored() -> StoredSettings {
-    StoredSettings {
-        api_key_encrypted: String::new(),
-        api_key: None,
-        rest: AppSettingsSansKey {
+        Self {
+            api_key: String::new(),
             api_base_url: "https://openrouter.ai/api/v1".into(),
             model: "microsoft/mai-transcribe-2.5".into(),
             hotkey: "Control+Space".into(),
@@ -206,9 +95,38 @@ fn default_stored() -> StoredSettings {
             stt_engine: SttEngine::Cloud,
             local_model_id: default_local_model_id(),
             local_compute_device: ComputeDevice::Auto,
-            local_idle_unload_sec: default_local_idle_unload_sec(),
+            local_idle_unload_sec: 300,
             cloud_api_enabled: true,
-        },
+        }
+    }
+}
+
+/// What `get_settings` returns to the UI. `apiKey` is always "".
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RendererSettings {
+    api_key: String,
+    has_api_key: bool,
+    #[serde(flatten)]
+    rest: AppSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredSettings {
+    #[serde(default)]
+    api_key_encrypted: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api_key: Option<String>,
+    #[serde(flatten)]
+    rest: AppSettings,
+}
+
+fn default_stored() -> StoredSettings {
+    StoredSettings {
+        api_key_encrypted: String::new(),
+        api_key: None,
+        rest: AppSettings::default(),
     }
 }
 
@@ -282,39 +200,17 @@ impl SettingsStore {
     }
 
     fn to_app_settings(stored: &StoredSettings) -> AppSettings {
-        let mut duration = stored.rest.max_duration_sec;
-        if duration == 0 {
-            duration = 120;
+        // The key goes into this copy only; `stored.rest.api_key` stays empty.
+        let mut s = stored.rest.clone();
+        s.api_key = decrypt_api_key(&stored.api_key_encrypted);
+        if s.max_duration_sec == 0 {
+            s.max_duration_sec = 120;
         }
-        duration = duration.min(MAX_RECORDING_SEC);
-        let api_key = decrypt_api_key(&stored.api_key_encrypted);
-        AppSettings {
-            api_key,
-            api_base_url: stored.rest.api_base_url.clone(),
-            model: stored.rest.model.clone(),
-            hotkey: stored.rest.hotkey.clone(),
-            language: stored.rest.language.clone(),
-            mic_device_id: stored.rest.mic_device_id.clone(),
-            launch_at_startup: stored.rest.launch_at_startup,
-            play_sound: stored.rest.play_sound,
-            max_duration_sec: duration,
-            onboarding_completed: stored.rest.onboarding_completed,
-            strip_fillers_enabled: stored.rest.strip_fillers_enabled,
-            thai_mai_yamok_enabled: stored.rest.thai_mai_yamok_enabled,
-            allow_question_mark: stored.rest.allow_question_mark,
-            ai_polish_enabled: stored.rest.ai_polish_enabled,
-            polish_custom_rules: stored.rest.polish_custom_rules.clone(),
-            chat_model: stored.rest.chat_model.clone(),
-            raw_dictate_hotkey: stored.rest.raw_dictate_hotkey.clone(),
-            translate_hotkey: stored.rest.translate_hotkey.clone(),
-            translate_target_lang: stored.rest.translate_target_lang.clone(),
-            save_history: stored.rest.save_history,
-            stt_engine: stored.rest.stt_engine,
-            local_model_id: if find_model(&stored.rest.local_model_id).is_some() { stored.rest.local_model_id.clone() } else { default_local_model_id() },
-            local_compute_device: stored.rest.local_compute_device,
-            local_idle_unload_sec: stored.rest.local_idle_unload_sec,
-            cloud_api_enabled: stored.rest.cloud_api_enabled,
+        s.max_duration_sec = s.max_duration_sec.min(MAX_RECORDING_SEC);
+        if find_model(&s.local_model_id).is_none() {
+            s.local_model_id = default_local_model_id();
         }
+        s
     }
 
     pub fn get(&self) -> AppSettings {
@@ -323,34 +219,12 @@ impl SettingsStore {
     }
 
     pub fn get_renderer(&self) -> RendererSettings {
-        let s = self.get();
+        let mut rest = self.get();
+        let has_api_key = !std::mem::take(&mut rest.api_key).is_empty();
         RendererSettings {
             api_key: String::new(),
-            has_api_key: !s.api_key.is_empty(),
-            api_base_url: s.api_base_url,
-            model: s.model,
-            hotkey: s.hotkey,
-            language: s.language,
-            mic_device_id: s.mic_device_id,
-            launch_at_startup: s.launch_at_startup,
-            play_sound: s.play_sound,
-            max_duration_sec: s.max_duration_sec,
-            onboarding_completed: s.onboarding_completed,
-            strip_fillers_enabled: s.strip_fillers_enabled,
-            thai_mai_yamok_enabled: s.thai_mai_yamok_enabled,
-            allow_question_mark: s.allow_question_mark,
-            ai_polish_enabled: s.ai_polish_enabled,
-            polish_custom_rules: s.polish_custom_rules,
-            chat_model: s.chat_model,
-            raw_dictate_hotkey: s.raw_dictate_hotkey,
-            translate_hotkey: s.translate_hotkey,
-            translate_target_lang: s.translate_target_lang,
-            save_history: s.save_history,
-            stt_engine: s.stt_engine,
-            local_model_id: s.local_model_id,
-            local_compute_device: s.local_compute_device,
-            local_idle_unload_sec: s.local_idle_unload_sec,
-            cloud_api_enabled: s.cloud_api_enabled,
+            has_api_key,
+            rest,
         }
     }
 
@@ -794,6 +668,153 @@ mod tests {
             "sk-temp-blocked"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const SENTINEL_KEY: &str = "sk-sentinel-never-leaks";
+
+    fn temp_config(name: &str, raw: Option<&str>) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("openpood_{name}_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("config.json");
+        if let Some(raw) = raw {
+            std::fs::write(&path, raw).expect("write config");
+        }
+        (dir, path)
+    }
+
+    fn renderer_json(store: &super::SettingsStore) -> String {
+        serde_json::to_string(&store.get_renderer()).expect("serialize renderer")
+    }
+
+    fn default_renderer_json() -> String {
+        format!(
+            r#"{{"apiKey":"","hasApiKey":false,"apiBaseUrl":"https://openrouter.ai/api/v1","model":"microsoft/mai-transcribe-2.5","hotkey":"Control+Space","language":"","micDeviceId":"","launchAtStartup":false,"playSound":true,"maxDurationSec":120,"onboardingCompleted":false,"stripFillersEnabled":true,"thaiMaiYamokEnabled":true,"allowQuestionMark":true,"aiPolishEnabled":false,"polishCustomRules":"","chatModel":"google/gemini-2.5-flash-lite","rawDictateHotkey":"","translateHotkey":"Control+Alt+T","translateTargetLang":"en","saveHistory":true,"sttEngine":"cloud","localModelId":"{}","localComputeDevice":"auto","localIdleUnloadSec":300,"cloudApiEnabled":true}}"#,
+            crate::models::DEFAULT_LOCAL_MODEL_ID
+        )
+    }
+
+    #[test]
+    fn renderer_and_disk_json_keep_every_key_in_order_without_the_api_key() {
+        let (dir, path) = temp_config("shape", None);
+        let store = super::SettingsStore::load_from(path.clone());
+        let model_id = crate::models::DEFAULT_LOCAL_MODEL_ID;
+        // Every field gets a non-default value, so a swapped or dropped field shows up.
+        store
+            .set(serde_json::json!({
+                "apiKey": SENTINEL_KEY, "apiBaseUrl": "https://example.com/v1", "model": "m",
+                "hotkey": "h", "language": "th", "micDeviceId": "mic", "launchAtStartup": true,
+                "playSound": false, "maxDurationSec": 60, "onboardingCompleted": true,
+                "stripFillersEnabled": false, "thaiMaiYamokEnabled": false,
+                "allowQuestionMark": false, "aiPolishEnabled": true, "polishCustomRules": "rules",
+                "chatModel": "chat", "rawDictateHotkey": "raw", "translateHotkey": "tr",
+                "translateTargetLang": "ja", "saveHistory": false, "sttEngine": "local",
+                "localModelId": model_id, "localComputeDevice": "cpu", "localIdleUnloadSec": 7,
+                "cloudApiEnabled": false,
+            }))
+            .expect("set every field");
+        assert_eq!(store.get().api_key, SENTINEL_KEY);
+
+        let tail = format!(
+            r#""apiBaseUrl":"https://example.com/v1","model":"m","hotkey":"h","language":"th","micDeviceId":"mic","launchAtStartup":true,"playSound":false,"maxDurationSec":60,"onboardingCompleted":true,"stripFillersEnabled":false,"thaiMaiYamokEnabled":false,"allowQuestionMark":false,"aiPolishEnabled":true,"polishCustomRules":"rules","chatModel":"chat","rawDictateHotkey":"raw","translateHotkey":"tr","translateTargetLang":"ja","saveHistory":false,"sttEngine":"local","localModelId":"{model_id}","localComputeDevice":"cpu","localIdleUnloadSec":7,"cloudApiEnabled":false}}"#
+        );
+        let renderer = renderer_json(&store);
+        assert_eq!(renderer, format!(r#"{{"apiKey":"","hasApiKey":true,{tail}"#));
+        assert_eq!(renderer.matches(r#""apiKey":"#).count(), 1);
+        assert!(!renderer.contains(SENTINEL_KEY));
+
+        let disk = std::fs::read_to_string(&path).expect("read config.json");
+        assert!(!disk.contains(SENTINEL_KEY));
+        let value: serde_json::Value = serde_json::from_str(&disk).expect("json");
+        let sealed = value["apiKeyEncrypted"].as_str().expect("sealed key");
+        assert!(!sealed.is_empty());
+        // Pretty-printed disk format: same keys and order as the renderer, minus the key fields.
+        let compact: String = disk.lines().map(str::trim).collect::<String>().replace("\": ", "\":");
+        assert_eq!(compact, format!(r#"{{"apiKeyEncrypted":"{sealed}",{tail}"#));
+
+        assert_eq!(renderer_json(&super::SettingsStore::load_from(path)), renderer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_and_legacy_configs_load_without_leaking_the_key() {
+        let (dir, path) = temp_config("empty_obj", Some("{}"));
+        let store = super::SettingsStore::load_from(path);
+        assert!(store.take_load_warning().is_none());
+        assert_eq!(renderer_json(&store), default_renderer_json());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let raw = format!(r#"{{"apiKey":"{SENTINEL_KEY}","unknownField":1}}"#);
+        let (dir, path) = temp_config("legacy_leak", Some(&raw));
+        let store = super::SettingsStore::load_from(path.clone());
+        assert!(store.take_load_warning().is_none());
+        assert_eq!(store.get().api_key, SENTINEL_KEY);
+        assert_eq!(
+            renderer_json(&store),
+            default_renderer_json().replace(r#""hasApiKey":false"#, r#""hasApiKey":true"#)
+        );
+        let disk = std::fs::read_to_string(&path).expect("read migrated");
+        assert!(!disk.contains(SENTINEL_KEY));
+        assert!(!disk.contains(r#""apiKey":"#));
+        assert!(!disk.contains("unknownField"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wrong_field_type_backs_up_the_config_and_uses_defaults() {
+        let raw = r#"{"model":"kept-in-backup","maxDurationSec":"120"}"#;
+        let (dir, path) = temp_config("wrong_type", Some(raw));
+        let store = super::SettingsStore::load_from(path.clone());
+        let backup = store.take_load_warning().expect("backup warning");
+        assert_eq!(std::fs::read_to_string(&backup).expect("read backup"), raw);
+        assert_eq!(renderer_json(&store), default_renderer_json());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalization_applies_on_read_and_is_never_written_back() {
+        for (stored_sec, read_sec) in [(0, 120), (u32::MAX, super::MAX_RECORDING_SEC)] {
+            let raw = format!(r#"{{"maxDurationSec":{stored_sec},"localModelId":"gone-model"}}"#);
+            let (dir, path) = temp_config("normalize", Some(&raw));
+            let store = super::SettingsStore::load_from(path.clone());
+            let updated = store.set(serde_json::json!({ "model": "m" })).expect("set");
+            for s in [updated, store.get()] {
+                assert_eq!(s.max_duration_sec, read_sec);
+                assert_eq!(s.local_model_id, crate::models::DEFAULT_LOCAL_MODEL_ID);
+            }
+            let disk: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("json");
+            assert_eq!(disk["maxDurationSec"], stored_sec);
+            assert_eq!(disk["localModelId"], "gone-model");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn serialized_app_settings_has_no_api_key() {
+        let settings = super::AppSettings {
+            api_key: SENTINEL_KEY.into(),
+            ..Default::default()
+        };
+        let value = serde_json::to_value(settings).expect("serialize");
+        assert!(value.get("apiKey").is_none());
+        assert!(!value.to_string().contains(SENTINEL_KEY));
+    }
+
+    #[test]
+    fn stored_rest_never_holds_the_api_key_after_load_or_set() {
+        let raw = format!(r#"{{"apiKey":"{SENTINEL_KEY}"}}"#);
+        let (dir, path) = temp_config("rest_key", Some(&raw));
+        let store = super::SettingsStore::load_from(path.clone());
+        assert_eq!(store.get().api_key, SENTINEL_KEY);
+        assert!(store.stored.read().rest.api_key.is_empty());
+        let updated = store
+            .set(serde_json::json!({ "apiKey": SENTINEL_KEY, "model": "m" }))
+            .expect("set");
+        assert_eq!(updated.api_key, SENTINEL_KEY);
+        assert!(store.stored.read().rest.api_key.is_empty());
+        assert!(super::SettingsStore::load_from(path).stored.read().rest.api_key.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
