@@ -6,6 +6,7 @@ use base64::Engine;
 use regex::Regex;
 use reqwest::multipart::{Form, Part};
 use reqwest::Client;
+use serde_json::Value;
 
 use crate::pipeline::openrouter_models::{get_cached_openrouter_catalog, OpenRouterCatalog};
 use crate::pipeline::openrouter_usage::is_openrouter_provider;
@@ -13,25 +14,6 @@ use crate::runtime::{self, TH_EN_PROMPT_BIAS};
 use crate::storage::settings::{is_eleven_labs, is_gemini, AppSettings};
 
 use super::provider::{provider_json, response_text, ProviderRequestError};
-
-#[derive(Debug)]
-pub struct TranscriptionError {
-    message: String,
-}
-
-impl std::fmt::Display for TranscriptionError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl TranscriptionError {
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
 
 /// Some STT models emit special tokens such as `<|speaker:0|>` (Fish Audio
 /// Transcribe 2 Pro) or Whisper-style `<|en|>` / `<|0.00|>`. They are never
@@ -172,24 +154,43 @@ pub(crate) fn supports_whisper_prompt_with_catalog(
         || id.starts_with("mistralai/voxtral-")
 }
 
+fn base_mime(mime_type: &str) -> &str {
+    mime_type.split(';').next().unwrap_or_default().trim()
+}
+
+fn audio_ext(mime: &str) -> &'static str {
+    if mime.contains("webm") {
+        "webm"
+    } else {
+        "wav"
+    }
+}
+
+/// Reads the transcript out of a provider response. `allow_empty` is for the
+/// connection probe, whose silent sample can legitimately come back blank.
+fn transcript(
+    value: Option<&Value>,
+    label: &str,
+    allow_empty: bool,
+) -> Result<String, ProviderRequestError> {
+    match value.and_then(Value::as_str) {
+        Some(text) if allow_empty => Ok(text.trim().to_string()),
+        _ => response_text(value, label),
+    }
+}
+
 pub(crate) fn build_stt_multipart_plan(
     settings: &AppSettings,
     mime_type: &str,
     requested_language: &str,
     prompt_bias: &str,
 ) -> SttMultipartPlan {
-    let clean_mime = mime_type
-        .split(';')
-        .next()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("audio/wav")
-        .to_string();
-    let ext = if clean_mime.contains("webm") {
-        "webm"
-    } else {
-        "wav"
-    };
+    let clean_mime = match base_mime(mime_type) {
+        "" => "audio/wav",
+        mime => mime,
+    }
+    .to_string();
+    let ext = audio_ext(&clean_mime);
     let use_prompt = supports_whisper_prompt(&settings.api_base_url, &settings.model);
     let trimmed_lang = requested_language.trim();
     let language = if !trimmed_lang.is_empty() {
@@ -251,6 +252,18 @@ fn build_gemini_prompt(prompt_bias: &str, language: &str) -> String {
     .join("\n")
 }
 
+#[derive(Clone, Copy)]
+struct SttRequest<'a> {
+    client: &'a Client,
+    audio: &'a [u8],
+    mime_type: &'a str,
+    settings: &'a AppSettings,
+    prompt_bias: &'a str,
+    language: &'a str,
+    abort: &'a AtomicBool,
+    allow_empty: bool,
+}
+
 pub async fn transcribe_audio(
     client: &Client,
     audio: &[u8],
@@ -258,43 +271,38 @@ pub async fn transcribe_audio(
     settings: &AppSettings,
     prompt_bias: &str,
     abort: &AtomicBool,
-) -> Result<String, TranscriptionError> {
+) -> Result<String, ProviderRequestError> {
     if settings.api_key.is_empty() {
-        return Err(TranscriptionError::new(
+        return Err(ProviderRequestError::new(
             "ยังไม่ได้ตั้งค่า API key ในหน้า Settings",
         ));
     }
 
-    let language = settings.language.trim().to_string();
-    let mut text = request_transcription(
+    let language = settings.language.trim();
+    let req = SttRequest {
         client,
         audio,
         mime_type,
         settings,
         prompt_bias,
-        &language,
+        language,
         abort,
-        false,
-    )
-    .await?;
+        allow_empty: false,
+    };
+    let mut text = request_transcription(req).await?;
 
     if looks_wrong_language(&text) && language != "en" {
         let retry_bias = format!("{prompt_bias} {TH_EN_PROMPT_BIAS}");
-        text = request_transcription(
-            client,
-            audio,
-            mime_type,
-            settings,
-            &retry_bias,
-            "th",
-            abort,
-            false,
-        )
+        text = request_transcription(SttRequest {
+            prompt_bias: &retry_bias,
+            language: "th",
+            ..req
+        })
         .await?;
     }
 
     if text.trim().is_empty() {
-        return Err(TranscriptionError::new(
+        return Err(ProviderRequestError::new(
             "ไม่พบข้อความจากเสียง — ลองพูดใหม่อีกครั้ง",
         ));
     }
@@ -309,79 +317,42 @@ pub async fn probe_transcription(
     mime_type: &str,
     settings: &AppSettings,
     abort: &AtomicBool,
-) -> Result<String, TranscriptionError> {
+) -> Result<String, ProviderRequestError> {
     if settings.api_key.is_empty() {
-        return Err(TranscriptionError::new(
+        return Err(ProviderRequestError::new(
             "ยังไม่ได้ตั้งค่า API key ในหน้า Settings",
         ));
     }
-    let language = settings.language.trim();
-    request_transcription(client, audio, mime_type, settings, "", language, abort, true).await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn request_transcription(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    prompt_bias: &str,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
-) -> Result<String, TranscriptionError> {
-    request_provider_transcription(
+    request_transcription(SttRequest {
         client,
         audio,
         mime_type,
         settings,
-        prompt_bias,
-        language,
+        prompt_bias: "",
+        language: settings.language.trim(),
         abort,
-        allow_empty,
-    )
+        allow_empty: true,
+    })
     .await
-    .map(|text| strip_special_tokens(&text))
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn request_provider_transcription(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    prompt_bias: &str,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
-) -> Result<String, TranscriptionError> {
-    if is_eleven_labs(settings) {
-        return eleven_labs_transcribe(client, audio, mime_type, settings, language, abort, allow_empty)
-            .await
-            .map_err(|e| TranscriptionError::new(e.to_string()));
-    }
-    if is_gemini(settings) {
-        return gemini_transcribe(client, audio, mime_type, settings, prompt_bias, language, abort, allow_empty)
-            .await
-            .map_err(|e| TranscriptionError::new(e.to_string()));
-    }
-    if is_openrouter_provider(&settings.api_base_url)
-        && is_openrouter_multimodal_audio_model(&settings.model)
+async fn request_transcription(req: SttRequest<'_>) -> Result<String, ProviderRequestError> {
+    let text = if is_eleven_labs(req.settings) {
+        eleven_labs_transcribe(req).await?
+    } else if is_gemini(req.settings) {
+        gemini_transcribe(req).await?
+    } else if is_openrouter_provider(&req.settings.api_base_url)
+        && is_openrouter_multimodal_audio_model(&req.settings.model)
     {
-        return openrouter_chat_audio_transcribe(
-            client,
-            audio,
-            mime_type,
-            settings,
-            prompt_bias,
-            language,
-            abort,
-            allow_empty,
-        )
-        .await
-        .map_err(|e| TranscriptionError::new(e.to_string()));
-    }
-    openai_compatible_transcribe(
+        openrouter_chat_audio_transcribe(req).await?
+    } else {
+        openai_compatible_transcribe(req).await?
+    };
+    Ok(strip_special_tokens(&text))
+}
+
+async fn openai_compatible_transcribe(req: SttRequest<'_>) -> Result<String, ProviderRequestError> {
+    let SttRequest {
         client,
         audio,
         mime_type,
@@ -390,22 +361,7 @@ async fn request_provider_transcription(
         language,
         abort,
         allow_empty,
-    )
-    .await
-    .map_err(|e| TranscriptionError::new(e.to_string()))
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn openai_compatible_transcribe(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    prompt_bias: &str,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
-) -> Result<String, ProviderRequestError> {
+    } = req;
     let plan = build_stt_multipart_plan(settings, mime_type, language, prompt_bias);
     let part = Part::bytes(audio.to_vec())
         .file_name(format!("audio.{}", plan.ext))
@@ -431,34 +387,23 @@ async fn openai_compatible_transcribe(
         .multipart(form);
 
     let data = provider_json(req, "Transcription API", runtime::STT_TIMEOUT_MS, abort).await?;
-    if allow_empty && data.get("text").and_then(|v| v.as_str()).is_some() {
-        return Ok(data
-            .get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string());
-    }
-    response_text(data.get("text"), "Transcription API")
+    transcript(data.get("text"), "Transcription API", allow_empty)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn openrouter_chat_audio_transcribe(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    prompt_bias: &str,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
+    req: SttRequest<'_>,
 ) -> Result<String, ProviderRequestError> {
-    let clean_mime = mime_type.split(';').next().unwrap_or("audio/wav").trim();
-    let format = if clean_mime.contains("webm") {
-        "webm"
-    } else {
-        "wav"
-    };
+    let SttRequest {
+        client,
+        audio,
+        mime_type,
+        settings,
+        prompt_bias,
+        language,
+        abort,
+        allow_empty,
+    } = req;
+    let format = audio_ext(base_mime(mime_type));
     let prompt = build_gemini_prompt(prompt_bias, language);
     let url = format!(
         "{}/chat/completions",
@@ -488,38 +433,23 @@ async fn openrouter_chat_audio_transcribe(
         .json(&body);
 
     let data = provider_json(req, "OpenRouter Audio API", runtime::STT_TIMEOUT_MS, abort).await?;
-    let content = data
-        .get("choices")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"));
-    if allow_empty && content.and_then(|v| v.as_str()).is_some() {
-        return Ok(content
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string());
-    }
-    response_text(content, "OpenRouter Audio API")
+    let content = data.pointer("/choices/0/message/content");
+    transcript(content, "OpenRouter Audio API", allow_empty)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn eleven_labs_transcribe(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
-) -> Result<String, ProviderRequestError> {
-    let clean_mime = mime_type.split(';').next().unwrap_or("audio/wav").trim();
-    let ext = if clean_mime.contains("webm") {
-        "webm"
-    } else {
-        "wav"
-    };
+async fn eleven_labs_transcribe(req: SttRequest<'_>) -> Result<String, ProviderRequestError> {
+    let SttRequest {
+        client,
+        audio,
+        mime_type,
+        settings,
+        language,
+        abort,
+        allow_empty,
+        ..
+    } = req;
+    let clean_mime = base_mime(mime_type);
+    let ext = audio_ext(clean_mime);
     let model = if settings.model.is_empty() {
         runtime::ELEVENLABS_DEFAULT_MODEL.to_string()
     } else {
@@ -545,28 +475,20 @@ async fn eleven_labs_transcribe(
     let req = client.post(&url).header("xi-api-key", &settings.api_key).multipart(form);
 
     let data = provider_json(req, "ElevenLabs STT", runtime::STT_TIMEOUT_MS, abort).await?;
-    if allow_empty && data.get("text").and_then(|v| v.as_str()).is_some() {
-        return Ok(data
-            .get("text")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default()
-            .trim()
-            .to_string());
-    }
-    response_text(data.get("text"), "ElevenLabs STT")
+    transcript(data.get("text"), "ElevenLabs STT", allow_empty)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn gemini_transcribe(
-    client: &Client,
-    audio: &[u8],
-    mime_type: &str,
-    settings: &AppSettings,
-    prompt_bias: &str,
-    language: &str,
-    abort: &AtomicBool,
-    allow_empty: bool,
-) -> Result<String, ProviderRequestError> {
+async fn gemini_transcribe(req: SttRequest<'_>) -> Result<String, ProviderRequestError> {
+    let SttRequest {
+        client,
+        audio,
+        mime_type,
+        settings,
+        prompt_bias,
+        language,
+        abort,
+        allow_empty,
+    } = req;
     if audio.len() > 18 * 1024 * 1024 {
         return Err(ProviderRequestError::new(
             "ไฟล์เสียงใหญ่เกินขีดจำกัดของ Gemini inline upload (~18 MB) — ลองอัดสั้นลง",
@@ -578,7 +500,7 @@ async fn gemini_transcribe(
         settings.model.trim_start_matches("google/").to_string()
     };
     let prompt = build_gemini_prompt(prompt_bias, language);
-    let mime = mime_type.split(';').next().unwrap_or("audio/webm").trim();
+    let mime = base_mime(mime_type);
     let url = format!("{}/models/{model}:generateContent", runtime::GEMINI_API_BASE);
     let body = serde_json::json!({
         "contents": [{
@@ -597,21 +519,13 @@ async fn gemini_transcribe(
         .json(&body);
 
     let data = provider_json(req, "Gemini API", runtime::STT_TIMEOUT_MS, abort).await?;
-    let parts = data
-        .get("candidates")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|c| c.get("content"))
-        .and_then(|c| c.get("parts"))
-        .and_then(|p| p.as_array());
-    let mut out = String::new();
-    if let Some(parts) = parts {
-        for part in parts {
-            if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-                out.push_str(t);
-            }
-        }
-    }
+    let out: String = data
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect();
     if out.trim().is_empty() && !allow_empty {
         return Err(ProviderRequestError::new(
             "Gemini ไม่พบข้อความหรือปฏิเสธคำขอ — ลองใหม่อีกครั้ง",
@@ -621,17 +535,21 @@ async fn gemini_transcribe(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
+        probe_transcription, transcribe_audio,
         build_stt_multipart_plan, is_openrouter_multimodal_audio_model,
         is_openrouter_multimodal_audio_model_with_catalog, looks_wrong_language,
         strip_special_tokens, supports_whisper_prompt, supports_whisper_prompt_with_catalog,
     };
     use crate::pipeline::openrouter_models::{OpenRouterCatalog, OpenRouterModelItem};
     use crate::storage::settings::{AppSettings, ComputeDevice, SttEngine};
+    use crate::runtime::{CANCELLED_MSG, ELEVENLABS_API_BASE, GEMINI_API_BASE};
     use std::collections::BTreeMap;
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
+    pub(crate) fn test_settings(base_url: &str, model: &str, language: &str) -> AppSettings {
         AppSettings {
             api_key: "sk-test".into(),
             api_base_url: base_url.into(),
@@ -785,5 +703,149 @@ mod tests {
         ] {
             assert_eq!(strip_special_tokens(input), input, "input: {input:?}");
         }
+    }
+
+    const OPENROUTER: &str = "https://openrouter.ai/api/v1";
+
+    pub(crate) fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().expect("client")
+    }
+
+    /// Loopback stand-in for an OpenAI-compatible provider: answers one connection
+    /// per body, then stops listening. Returns the base URL and the raw requests.
+    pub(crate) async fn serve(
+        bodies: Vec<&'static str>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/v1", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for body in bodies {
+                let (mut socket, _) = listener.accept().await.expect("accept");
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    let n = socket.read(&mut chunk).await.expect("read");
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length: "))
+                            .and_then(|v| v.parse::<usize>().ok())
+                            .unwrap_or(0);
+                        raw.len() >= end + 4 + length
+                    });
+                    if n == 0 || complete {
+                        break;
+                    }
+                }
+                requests.push(String::from_utf8_lossy(&raw).into_owned());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.expect("write");
+            }
+            requests
+        });
+        (url, server)
+    }
+
+    async fn transcribe_err(base: &str, model: &str, audio: &[u8], mime: &str, abort: bool) -> String {
+        let s = test_settings(base, model, "th");
+        transcribe_audio(&client(), audio, mime, &s, "", &AtomicBool::new(abort))
+            .await
+            .expect_err("must fail before any network traffic")
+            .to_string()
+    }
+
+    // `abort = true` stops every provider before it sends anything.
+    #[tokio::test]
+    async fn routes_each_provider_and_passes_cancel_through_verbatim() {
+        let big = vec![0u8; 18 * 1024 * 1024 + 1];
+        // Only the multipart providers validate the mime type.
+        let bad = "not a mime";
+
+        let gemini = transcribe_err(GEMINI_API_BASE, "", &big, "audio/wav", true).await;
+        assert!(gemini.contains("Gemini inline upload"), "got: {gemini}");
+        assert_eq!(transcribe_err(GEMINI_API_BASE, "", &[1], bad, true).await, CANCELLED_MSG);
+
+        assert_eq!(transcribe_err(ELEVENLABS_API_BASE, "", &big, bad, true).await, "invalid audio mime");
+        assert_eq!(transcribe_err(ELEVENLABS_API_BASE, "", &big, "audio/wav", true).await, CANCELLED_MSG);
+
+        let multimodal = "google/gemini-3.5-flash";
+        assert_eq!(transcribe_err(OPENROUTER, multimodal, &[1], bad, true).await, CANCELLED_MSG);
+        assert_eq!(
+            transcribe_err(OPENROUTER, "openai/whisper-1", &[1], bad, true).await,
+            "invalid audio mime"
+        );
+        assert_eq!(transcribe_err(OPENROUTER, "openai/whisper-1", &[1], "audio/wav", true).await, CANCELLED_MSG);
+    }
+
+    #[tokio::test]
+    async fn missing_api_key_is_reported_before_any_provider_work() {
+        for base in [GEMINI_API_BASE, ELEVENLABS_API_BASE, OPENROUTER] {
+            let mut s = test_settings(base, "m", "th");
+            s.api_key = String::new();
+            let abort = AtomicBool::new(true);
+            let spoken = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+            let probe = probe_transcription(&client(), &[1], "audio/wav", &s, &abort).await;
+            for result in [spoken, probe] {
+                assert_eq!(result.expect_err("no key").to_string(), "ยังไม่ได้ตั้งค่า API key ในหน้า Settings");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn openai_compatible_sends_bearer_key_and_strips_special_tokens() {
+        let (url, server) = serve(vec![r#"{"text":"<|en|> hello "}"#]).await;
+        let s = test_settings(&url, "whisper-1", "en");
+        let text = transcribe_audio(&client(), &[1], "audio/webm;codecs=opus", &s, "", &AtomicBool::new(false))
+            .await
+            .expect("transcript");
+        assert_eq!(text, "hello");
+
+        let requests = server.await.expect("server");
+        assert!(requests[0].starts_with("POST /v1/audio/transcriptions HTTP/1.1"));
+        assert!(requests[0].to_ascii_lowercase().contains("authorization: bearer sk-test"));
+        assert!(requests[0].contains("filename=\"audio.webm\""));
+        assert!(!requests[0].lines().next().unwrap().contains("sk-test"));
+    }
+
+    #[tokio::test]
+    async fn empty_transcript_passes_the_probe_but_fails_real_speech() {
+        let (url, server) = serve(vec![r#"{"text":""}"#, r#"{"text":""}"#]).await;
+        let s = test_settings(&url, "whisper-1", "th");
+        let abort = AtomicBool::new(false);
+        let probe = probe_transcription(&client(), &[1], "audio/wav", &s, &abort).await;
+        assert_eq!(probe.expect("probe"), "");
+        let spoken = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+        assert_eq!(
+            spoken.expect_err("empty").to_string(),
+            "Transcription API ส่งผลลัพธ์ไม่ถูกต้องหรือยาวเกินขีดจำกัด"
+        );
+        server.await.expect("server");
+    }
+
+    #[tokio::test]
+    async fn wrong_language_is_retried_once_in_thai_unless_english() {
+        const VIET: &str = r#"{"text":"Chưa chị, hãy nảy"}"#;
+        let abort = AtomicBool::new(false);
+
+        // A third request would fail: the server stops listening after two.
+        let (url, server) = serve(vec![VIET, VIET]).await;
+        let s = test_settings(&url, "whisper-1", "");
+        let text = transcribe_audio(&client(), &[1], "audio/wav", &s, "Pood", &abort).await;
+        assert_eq!(text.expect("second answer is kept"), "Chưa chị, hãy nảy");
+        let requests = server.await.expect("server");
+        assert!(requests[1].contains("name=\"language\"\r\n\r\nth"));
+        assert_eq!(requests[1].matches("Pood ").count(), requests[0].matches("Pood ").count() + 1);
+
+        let (url, server) = serve(vec![VIET]).await;
+        let s = test_settings(&url, "whisper-1", "en");
+        let text = transcribe_audio(&client(), &[1], "audio/wav", &s, "", &abort).await;
+        assert_eq!(text.expect("no retry"), "Chưa chị, hãy nảy");
+        assert_eq!(server.await.expect("server").len(), 1);
     }
 }

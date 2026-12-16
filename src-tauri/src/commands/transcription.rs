@@ -5,7 +5,6 @@ use crate::pipeline::{fail, run_transcription as pipeline_run, PipelineServices,
 use crate::runtime::{MAX_AUDIO_BYTES, MAX_RECORDING_SEC, MIN_RECORDING_MS, RECORDER_STOP_TIMEOUT_MS};
 use crate::runtime::hotkeys::set_escape_cancel;
 use crate::storage::settings::is_eleven_labs;
-use crate::pipeline::llm::LlmError;
 
 /// The widget sends a `crypto.randomUUID()`; bound it so the abort map can't grow by huge keys.
 fn valid_request_id(id: &str) -> bool {
@@ -37,7 +36,7 @@ pub async fn run_transcription(
     let mode = mode.unwrap_or(RecordingMode::Dictate);
     let settings = state.settings.get();
     if mode == RecordingMode::Translate && is_eleven_labs(&settings) {
-        return Ok(fail(LlmError::message(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE).to_string()));
+        return Ok(fail(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE.into()));
     }
 
     let Some(abort) = state.runs.begin(&request_id) else {
