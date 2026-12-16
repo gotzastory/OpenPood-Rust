@@ -1074,6 +1074,138 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    async fn spawn_not_found_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut req_buf = [0u8; 2048];
+                let _ = sock.read(&mut req_buf).await;
+                let resp =
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        format!("http://{addr}/model.bin")
+    }
+
+    type EventRow = (LocalModelProgressState, u64, u64, Option<String>);
+
+    /// Runs one download and returns its result and every event except the
+    /// time-throttled progress ticks (the only events with a non-zero speed).
+    async fn run_and_record(
+        mgr: &ModelManager,
+        model: &CatalogModel,
+        urls: &[String],
+        cancel_on_start: bool,
+    ) -> (Result<(), String>, Vec<EventRow>) {
+        let mut rows = Vec::new();
+        let res = mgr
+            .download_from_urls(&Client::new(), model, urls, |ev| {
+                assert_eq!(ev.model_id, model.id);
+                if cancel_on_start && ev.state == LocalModelProgressState::Downloading {
+                    mgr.cancel_download(model.id);
+                }
+                if ev.speed_bps == 0 {
+                    rows.push((ev.state, ev.downloaded_bytes, ev.total_bytes, ev.error));
+                }
+            })
+            .await
+            .map(|_| ());
+        (res, rows)
+    }
+
+    #[tokio::test]
+    async fn download_event_sequences_are_stable() {
+        use LocalModelProgressState::{Cancelled, Downloading, Error, Ready, Verifying};
+        let dir = temp_models_dir("events");
+        let mgr = ModelManager::with_dir(dir.clone());
+        let payload = vec![0x21u8; 8 * 1024];
+        let len = payload.len() as u64;
+        let good = single_file_test_model(payload.len(), sha256_hex(&payload));
+
+        // Success, then already installed.
+        let url = spawn_mock_server(payload.clone(), true, 0).await;
+        let (res, rows) = run_and_record(&mgr, &good, &[url], false).await;
+        assert_eq!(res, Ok(()));
+        assert_eq!(
+            rows,
+            vec![
+                (Downloading, 0, len, None),
+                (Verifying, len, len, None),
+                (Ready, len, len, None),
+            ]
+        );
+        let (res, rows) = run_and_record(&mgr, &good, &[String::new()], false).await;
+        assert_eq!(res, Ok(()));
+        assert_eq!(rows, vec![(Ready, len, len, None)]);
+        fs::remove_file(mgr.model_path(good.id)).unwrap();
+
+        // SHA-256 mismatch and size mismatch.
+        let bad_sha = single_file_test_model(
+            payload.len(),
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        );
+        let bad_size = single_file_test_model(payload.len() + 1, sha256_hex(&payload));
+        for model in [bad_sha, bad_size] {
+            let total = model.size_bytes;
+            let url = spawn_mock_server(payload.clone(), true, 0).await;
+            let (res, rows) = run_and_record(&mgr, &model, &[url], false).await;
+            assert_eq!(
+                rows,
+                vec![
+                    (Downloading, 0, total, None),
+                    (Verifying, len, total, None),
+                    (Error, 0, total, res.err()),
+                ]
+            );
+            assert!(!mgr.part_path(model.id).exists());
+        }
+
+        // Cancel mid-download: Cancelled carries no error but the call fails.
+        let url = spawn_mock_server(payload.clone(), true, 0).await;
+        let (res, rows) = run_and_record(&mgr, &good, &[url], true).await;
+        assert_eq!(res, Err("ยกเลิกการดาวน์โหลดแล้ว".to_string()));
+        assert_eq!(
+            rows,
+            vec![(Downloading, 0, len, None), (Cancelled, 0, len, None)]
+        );
+
+        // HTTP error on the second file counts the first file's bytes.
+        let artifacts: &'static [ModelArtifact] = Box::leak(Box::new([
+            ModelArtifact {
+                remote_path: "a.onnx",
+                local_name: "a.onnx",
+                size_bytes: len,
+                sha256: sha256_hex(&payload),
+            },
+            ModelArtifact {
+                remote_path: "b.onnx",
+                local_name: "b.onnx",
+                size_bytes: len,
+                sha256: sha256_hex(&payload),
+            },
+        ]));
+        let bundle = multi_file_test_model("test-events-404", artifacts);
+        let urls = [
+            spawn_mock_server(payload.clone(), true, 0).await,
+            spawn_not_found_server().await,
+        ];
+        let (res, rows) = run_and_record(&mgr, &bundle, &urls, false).await;
+        let err = "เซิร์ฟเวอร์ตอบกลับผิดปกติ (HTTP 404)".to_string();
+        assert_eq!(res, Err(err.clone()));
+        assert_eq!(
+            rows,
+            vec![
+                (Downloading, 0, 2 * len, None),
+                (Error, len, 2 * len, Some(err))
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn delete_rejects_when_busy_and_unloads_loaded_file_before_remove() {
         let dir = temp_models_dir("delete");
