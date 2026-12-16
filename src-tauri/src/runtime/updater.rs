@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use parking_lot::Mutex;
@@ -61,6 +60,51 @@ pub struct UpdateStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub busy: bool,
+}
+
+impl UpdatePhase {
+    fn blocks_check(self) -> bool {
+        matches!(
+            self,
+            Self::Checking
+                | Self::Downloading
+                | Self::Downloaded
+                | Self::Installing
+                | Self::Disabled
+        )
+    }
+}
+
+impl UpdateStatus {
+    fn new(phase: UpdatePhase, current_version: String) -> Self {
+        Self {
+            phase,
+            current_version,
+            version: None,
+            release_notes: None,
+            percent: None,
+            error: None,
+            busy: false,
+        }
+    }
+
+    /// Same release (version and notes), new phase, no error.
+    fn next(&self, phase: UpdatePhase, percent: Option<f64>) -> Self {
+        Self {
+            phase,
+            percent,
+            error: None,
+            busy: false,
+            ..self.clone()
+        }
+    }
+
+    fn failed(&self, err: &tauri_plugin_updater::Error) -> Self {
+        Self {
+            error: Some(format_updater_error(&err.to_string())),
+            ..self.next(UpdatePhase::Error, None)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -156,15 +200,7 @@ impl UpdaterManager {
         }
         Self {
             inner: Mutex::new(UpdaterInner {
-                status: UpdateStatus {
-                    phase: UpdatePhase::Idle,
-                    current_version,
-                    version: None,
-                    release_notes: None,
-                    percent: None,
-                    error: None,
-                    busy: false,
-                },
+                status: UpdateStatus::new(UpdatePhase::Idle, current_version),
                 pending_update: None,
                 downloaded_bytes: None,
                 schedule: ScheduleState::default(),
@@ -350,14 +386,7 @@ impl UpdaterManager {
         };
         let current_version = {
             let mut inner = self.inner.lock();
-            if matches!(
-                inner.status.phase,
-                UpdatePhase::Checking
-                    | UpdatePhase::Downloading
-                    | UpdatePhase::Downloaded
-                    | UpdatePhase::Installing
-                    | UpdatePhase::Disabled
-            ) {
+            if inner.status.phase.blocks_check() {
                 let mut s = inner.status.clone();
                 s.busy = is_app_busy(app);
                 return s;
@@ -367,42 +396,14 @@ impl UpdaterManager {
             inner.status.current_version.clone()
         };
 
-        self.set_and_emit(
-            app,
-            UpdateStatus {
-                phase: UpdatePhase::Checking,
-                current_version: current_version.clone(),
-                version: None,
-                release_notes: None,
-                percent: None,
-                error: None,
-                busy: false,
-            },
-        );
+        let checking = UpdateStatus::new(UpdatePhase::Checking, current_version);
+        self.set_and_emit(app, checking.clone());
 
-        let updater = match app.updater() {
-            Ok(u) => u,
-            Err(err) => {
-                {
-                    let mut inner = self.inner.lock();
-                    inner.schedule.error_streak = inner.schedule.error_streak.saturating_add(1);
-                }
-                return self.set_and_emit(
-                    app,
-                    UpdateStatus {
-                        phase: UpdatePhase::Error,
-                        current_version,
-                        version: None,
-                        release_notes: None,
-                        percent: None,
-                        error: Some(format_updater_error(&err.to_string())),
-                        busy: false,
-                    },
-                );
-            }
+        let result = match app.updater() {
+            Ok(updater) => updater.check().await,
+            Err(err) => Err(err),
         };
-
-        match updater.check().await {
+        match result {
             Ok(Some(update)) => {
                 let version = update.version.clone();
                 let release_notes = update
@@ -419,13 +420,9 @@ impl UpdaterManager {
                 let next = self.set_and_emit(
                     app,
                     UpdateStatus {
-                        phase: UpdatePhase::Available,
-                        current_version,
                         version: Some(version.clone()),
                         release_notes,
-                        percent: None,
-                        error: None,
-                        busy: false,
+                        ..checking.next(UpdatePhase::Available, None)
                     },
                 );
                 self.maybe_notify_available(app, &version);
@@ -440,36 +437,14 @@ impl UpdaterManager {
                     inner.schedule.last_success_at = Some(Instant::now());
                     inner.schedule.error_streak = 0;
                 }
-                self.set_and_emit(
-                    app,
-                    UpdateStatus {
-                        phase: UpdatePhase::Current,
-                        current_version,
-                        version: None,
-                        release_notes: None,
-                        percent: None,
-                        error: None,
-                        busy: false,
-                    },
-                )
+                self.set_and_emit(app, checking.next(UpdatePhase::Current, None))
             }
             Err(err) => {
                 {
                     let mut inner = self.inner.lock();
                     inner.schedule.error_streak = inner.schedule.error_streak.saturating_add(1);
                 }
-                self.set_and_emit(
-                    app,
-                    UpdateStatus {
-                        phase: UpdatePhase::Error,
-                        current_version,
-                        version: None,
-                        release_notes: None,
-                        percent: None,
-                        error: Some(format_updater_error(&err.to_string())),
-                        busy: false,
-                    },
-                )
+                self.set_and_emit(app, checking.failed(&err))
             }
         }
     }
@@ -497,56 +472,26 @@ impl UpdaterManager {
         let Some((update, current)) = self.pending_download() else {
             return self.status(app);
         };
-        let UpdateStatus {
-            current_version,
-            version,
-            release_notes,
-            ..
-        } = current;
 
-        self.set_and_emit(
-            app,
-            UpdateStatus {
-                phase: UpdatePhase::Downloading,
-                current_version: current_version.clone(),
-                version: version.clone(),
-                release_notes: release_notes.clone(),
-                percent: Some(0.0),
-                error: None,
-                busy: false,
-            },
-        );
+        let downloading = current.next(UpdatePhase::Downloading, Some(0.0));
+        self.set_and_emit(app, downloading.clone());
 
-        let downloaded = Arc::new(Mutex::new(0u64));
-        let last_pct = Arc::new(Mutex::new(0i32));
+        let mut total = 0u64;
+        let mut last_pct = 0i32;
         let app_for_progress = app.clone();
-        let current_for_progress = current_version.clone();
-        let version_for_progress = version.clone();
-        let notes_for_progress = release_notes.clone();
 
         let result = update
             .download(
                 move |chunk_len, content_len| {
-                    let mut total = downloaded.lock();
-                    *total = total.saturating_add(chunk_len as u64);
-                    let pct = compute_percent(*total, content_len);
+                    total = total.saturating_add(chunk_len as u64);
+                    let pct = compute_percent(total, content_len);
                     let bucket = pct.round() as i32;
-                    let mut prev = last_pct.lock();
-                    if bucket > *prev {
-                        *prev = bucket;
-                        let next = UpdateStatus {
-                            phase: UpdatePhase::Downloading,
-                            current_version: current_for_progress.clone(),
-                            version: version_for_progress.clone(),
-                            release_notes: notes_for_progress.clone(),
-                            percent: Some(pct),
-                            error: None,
-                            busy: is_app_busy(&app_for_progress),
-                        };
-                        let manager = app_for_progress.state::<UpdaterManager>();
-                        manager.inner.lock().status = next.clone();
-                        let _ = app_for_progress.emit(STATUS_EVENT, &next);
-                        manager.sync_tray(&app_for_progress, &next);
+                    if bucket > last_pct {
+                        last_pct = bucket;
+                        app_for_progress.state::<UpdaterManager>().set_and_emit(
+                            &app_for_progress,
+                            downloading.next(UpdatePhase::Downloading, Some(pct)),
+                        );
                     }
                 },
                 || {},
@@ -556,31 +501,9 @@ impl UpdaterManager {
         match result {
             Ok(bytes) => {
                 self.inner.lock().downloaded_bytes = Some(bytes);
-                self.set_and_emit(
-                    app,
-                    UpdateStatus {
-                        phase: UpdatePhase::Downloaded,
-                        current_version,
-                        version,
-                        release_notes,
-                        percent: Some(100.0),
-                        error: None,
-                        busy: false,
-                    },
-                )
+                self.set_and_emit(app, current.next(UpdatePhase::Downloaded, Some(100.0)))
             }
-            Err(err) => self.set_and_emit(
-                app,
-                UpdateStatus {
-                    phase: UpdatePhase::Error,
-                    current_version,
-                    version,
-                    release_notes,
-                    percent: None,
-                    error: Some(format_updater_error(&err.to_string())),
-                    busy: false,
-                },
-            ),
+            Err(err) => self.set_and_emit(app, current.failed(&err)),
         }
     }
 
@@ -595,27 +518,10 @@ impl UpdaterManager {
         let Some((update, bytes, current)) = self.pending_install() else {
             return self.status(app);
         };
-        let UpdateStatus {
-            current_version,
-            version,
-            release_notes,
-            ..
-        } = current;
 
-        let installing = self.set_and_emit(
-            app,
-            UpdateStatus {
-                phase: UpdatePhase::Installing,
-                current_version: current_version.clone(),
-                version: version.clone(),
-                release_notes: release_notes.clone(),
-                percent: Some(100.0),
-                error: None,
-                busy: false,
-            },
-        );
+        let installing = self.set_and_emit(app, current.next(UpdatePhase::Installing, Some(100.0)));
 
-        if let Some(target_version) = version.as_ref() {
+        if let Some(target_version) = current.version.as_ref() {
             let mut inner = self.inner.lock();
             inner.persisted.open_after_update_version = Some(target_version.clone());
             if let Err(err) = persist_state_to(&inner.state_path, &inner.persisted) {
@@ -625,18 +531,7 @@ impl UpdaterManager {
 
         match update.install(&bytes) {
             Ok(()) => installing,
-            Err(err) => self.set_and_emit(
-                app,
-                UpdateStatus {
-                    phase: UpdatePhase::Error,
-                    current_version,
-                    version,
-                    release_notes,
-                    percent: None,
-                    error: Some(format_updater_error(&err.to_string())),
-                    busy: false,
-                },
-            ),
+            Err(err) => self.set_and_emit(app, current.failed(&err)),
         }
     }
 }
@@ -679,14 +574,7 @@ fn should_check(
     reason: CheckReason,
     now: Instant,
 ) -> bool {
-    if matches!(
-        phase,
-        UpdatePhase::Checking
-            | UpdatePhase::Downloading
-            | UpdatePhase::Downloaded
-            | UpdatePhase::Installing
-            | UpdatePhase::Disabled
-    ) {
+    if phase.blocks_check() {
         return false;
     }
 
@@ -883,6 +771,31 @@ mod tests {
     }
 
     #[test]
+    fn status_transitions_keep_the_release_and_reset_the_rest() {
+        let checking = UpdateStatus::new(UpdatePhase::Checking, "0.1.0".into());
+        assert_eq!(checking.version, None);
+        assert_eq!(checking.percent, None);
+
+        let available = UpdateStatus {
+            version: Some("0.2.0".into()),
+            release_notes: Some("Bug fixes".into()),
+            ..checking.next(UpdatePhase::Available, None)
+        };
+        let failed = available.failed(&tauri_plugin_updater::Error::ReleaseNotFound);
+        assert_eq!(failed.phase, UpdatePhase::Error);
+        assert_eq!(failed.current_version, "0.1.0");
+        assert_eq!(failed.version.as_deref(), Some("0.2.0"));
+        assert_eq!(failed.release_notes.as_deref(), Some("Bug fixes"));
+        assert_eq!(failed.percent, None);
+        assert!(failed.error.is_some());
+
+        let retry = failed.next(UpdatePhase::Downloading, Some(0.0));
+        assert_eq!(retry.error, None);
+        assert_eq!(retry.percent, Some(0.0));
+        assert_eq!(retry.version.as_deref(), Some("0.2.0"));
+    }
+
+    #[test]
     fn computes_bounded_progress_percent() {
         assert_eq!(compute_percent(0, None), 0.0);
         assert_eq!(compute_percent(50, Some(200)), 25.0);
@@ -1020,6 +933,29 @@ mod tests {
                 reason,
                 base + Duration::from_secs(24 * 60 * 60)
             ));
+        }
+    }
+
+    #[test]
+    fn should_check_blocks_exactly_the_in_flight_and_disabled_phases() {
+        let s = ScheduleState::default();
+        let allowed = |phase| should_check(&s, phase, false, CheckReason::Manual, Instant::now());
+        for phase in [
+            UpdatePhase::Checking,
+            UpdatePhase::Downloading,
+            UpdatePhase::Downloaded,
+            UpdatePhase::Installing,
+            UpdatePhase::Disabled,
+        ] {
+            assert!(!allowed(phase), "{phase:?} must block checks");
+        }
+        for phase in [
+            UpdatePhase::Idle,
+            UpdatePhase::Current,
+            UpdatePhase::Available,
+            UpdatePhase::Error,
+        ] {
+            assert!(allowed(phase), "{phase:?} must allow a manual check");
         }
     }
 
