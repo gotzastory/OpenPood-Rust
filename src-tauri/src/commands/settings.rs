@@ -69,10 +69,10 @@ pub fn set_settings(
         .is_some();
     let updated = state.settings.set(partial)?;
 
-    if updated.hotkey != previous.hotkey
+    let hotkeys_changed = updated.hotkey != previous.hotkey
         || updated.raw_dictate_hotkey != previous.raw_dictate_hotkey
-        || updated.translate_hotkey != previous.translate_hotkey
-    {
+        || updated.translate_hotkey != previous.translate_hotkey;
+    if hotkeys_changed {
         if let Err(err) = crate::runtime::hotkeys::register_hotkeys(state.app_handle.clone()) {
             let _ = state.settings.set(serde_json::json!({
                 "hotkey": previous.hotkey,
@@ -82,6 +82,11 @@ pub fn set_settings(
             let _ = crate::runtime::hotkeys::register_hotkeys(state.app_handle.clone());
             return Err(err);
         }
+    }
+
+    if updated.widget != previous.widget || hotkeys_changed {
+        crate::runtime::widget::place(&state.app_handle);
+        state.emit_widget_changed();
     }
 
     if updated.launch_at_startup != previous.launch_at_startup {
