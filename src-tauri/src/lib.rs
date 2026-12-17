@@ -161,7 +161,9 @@ pub fn run() {
         let settings = app.state::<AppState>().settings.get();
         runtime::autostart::apply_launch_at_startup(app.handle(), settings.launch_at_startup);
         let _ = runtime::hotkeys::register_hotkeys(app.handle().clone());
-        runtime::window::place_widget_bottom_center(app.handle());
+        runtime::widget::place(app.handle());
+        runtime::widget::update_hit_test(app.handle());
+        runtime::widget::start_tick(app.handle().clone());
         // The widget records audio; grant our own origin the mic (Issue #2).
         if let Some(widget) = app.get_webview_window("widget") {
             runtime::mic_permission::allow_app_microphone(&widget);
@@ -219,8 +221,21 @@ pub fn run() {
             commands::local_models::unload_local_model,
             commands::local_models::get_local_runtime_info,
             commands::window::open_main_window,
+            commands::window::widget_drag_start,
+            commands::window::widget_drag_end,
+            commands::window::widget_show_menu,
         ])
+        // Also sees tray ids; `widget_` ids are the widget's context menu.
+        .on_menu_event(|app, event| runtime::widget::on_menu_event(app, event.id.as_ref()))
         .on_window_event(|window, event| {
+            // Windows may move the window itself after a DPI change; place it
+            // again once that handler has returned.
+            if let tauri::WindowEvent::ScaleFactorChanged { .. } = event {
+                if window.label() == runtime::widget::WIDGET_LABEL {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move { runtime::widget::place(&app) });
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" {
                     api.prevent_close();

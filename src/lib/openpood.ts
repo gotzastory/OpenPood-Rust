@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  AppCategory,
   AppProfile,
   AppSettings,
   CloudTestResult,
@@ -45,7 +46,10 @@ export const openpood = {
   onUpdateStatus: (callback: (status: UpdateStatus) => void) =>
     onEvent<UpdateStatus>("updater:status", callback),
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
-  setSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
+  /** `widget` may hold just the fields that change. */
+  setSettings: (
+    partial: Partial<Omit<AppSettings, "widget">> & { widget?: Partial<AppSettings["widget"]> },
+  ): Promise<AppSettings> =>
     invoke("set_settings", { partial }),
   fetchOpenRouterModels: (): Promise<OpenRouterCatalog> =>
     invoke("fetch_openrouter_models"),
@@ -73,6 +77,24 @@ export const openpood = {
     onEvent<RecordingMode>("hotkey:toggle-recording", callback),
   onCancelRecording: (callback: () => void) =>
     onEvent<null>("hotkey:cancel-recording", () => callback()),
+  /** Fires after widget settings or a hotkey change; re-read them with getSettings. */
+  onWidgetChanged: (callback: () => void) =>
+    onEvent<null>("widget:changed", () => callback()),
+  onWidgetAppCategory: (callback: (category: AppCategory) => void) =>
+    onEvent<AppCategory>("widget:app-category", callback),
+  // Dragging and the context menu run in the backend, so the widget never takes focus.
+  widgetDragStart: (): void => {
+    void invoke("widget_drag_start");
+  },
+  widgetDragEnd: (): void => {
+    void invoke("widget_drag_end");
+  },
+  widgetShowMenu: (): void => {
+    void invoke("widget_show_menu");
+  },
+  /** True while a dragged widget is close enough to snap to a dock. */
+  onWidgetSnap: (callback: (near: boolean) => void) =>
+    onEvent<boolean>("widget:snap", callback),
   setRecordingState: (state: WidgetState): void => {
     void invoke("set_recording_state", { state });
   },

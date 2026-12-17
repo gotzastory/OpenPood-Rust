@@ -62,6 +62,13 @@ pub fn set_settings(
     state: State<'_, AppState>,
     partial: serde_json::Value,
 ) -> Result<RendererSettings, String> {
+    apply_settings(&state, partial)?;
+    Ok(state.renderer_settings())
+}
+
+/// Save settings and apply what changed. The widget's drag and context menu use
+/// this too, so a change behaves the same wherever it was made.
+pub(crate) fn apply_settings(state: &AppState, partial: serde_json::Value) -> Result<(), String> {
     let previous = state.settings.get();
     let api_key_changed = partial
         .get("apiKey")
@@ -69,10 +76,10 @@ pub fn set_settings(
         .is_some();
     let updated = state.settings.set(partial)?;
 
-    if updated.hotkey != previous.hotkey
+    let hotkeys_changed = updated.hotkey != previous.hotkey
         || updated.raw_dictate_hotkey != previous.raw_dictate_hotkey
-        || updated.translate_hotkey != previous.translate_hotkey
-    {
+        || updated.translate_hotkey != previous.translate_hotkey;
+    if hotkeys_changed {
         if let Err(err) = crate::runtime::hotkeys::register_hotkeys(state.app_handle.clone()) {
             let _ = state.settings.set(serde_json::json!({
                 "hotkey": previous.hotkey,
@@ -82,6 +89,12 @@ pub fn set_settings(
             let _ = crate::runtime::hotkeys::register_hotkeys(state.app_handle.clone());
             return Err(err);
         }
+    }
+
+    if updated.widget != previous.widget || hotkeys_changed {
+        crate::runtime::widget::place(&state.app_handle);
+        crate::runtime::widget::update_hit_test(&state.app_handle);
+        state.emit_widget_changed();
     }
 
     if updated.launch_at_startup != previous.launch_at_startup {
@@ -105,5 +118,5 @@ pub fn set_settings(
         state.emit_provider_changed();
     }
 
-    Ok(state.renderer_settings())
+    Ok(())
 }

@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod hotkeys;
 pub mod mic_permission;
 pub mod updater;
+pub mod widget;
 pub mod window;
 
 pub const STT_TIMEOUT_MS: u64 = 120_000;
@@ -20,6 +21,23 @@ pub const HOTKEY_PENDING_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_CLIPBOARD_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_HISTORY_ENTRIES: usize = 500;
 pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Widget window size; must match `tauri.conf.json`.
+pub const WIDGET_WIDTH_LOGICAL: f64 = 380.0;
+pub const WIDGET_HEIGHT_LOGICAL: f64 = 104.0;
+/// Gap between a docked widget window and the work-area edge.
+pub const WIDGET_MARGIN_LOGICAL: f64 = 16.0;
+/// How close to a dock a dropped widget must be to snap to it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const WIDGET_SNAP_DISTANCE_LOGICAL: f64 = 36.0;
+/// Pointer travel below this is a click, not a drag.
+pub const WIDGET_DRAG_THRESHOLD_LOGICAL: f64 = 4.0;
+pub const WIDGET_DRAG_FRAME_MS: u64 = 16;
+/// A drag whose release never arrives is dropped after this long.
+pub const WIDGET_DRAG_MAX_SECS: u64 = 30;
+pub const WIDGET_TICK_MS: u64 = 500;
+/// The widget is re-placed every 4th tick (2 s).
+pub const WIDGET_PLACE_EVERY_TICKS: u32 = 4;
 
 pub const CANCELLED_MSG: &str = "ยกเลิกการทำงานแล้ว";
 

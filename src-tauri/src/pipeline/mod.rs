@@ -379,6 +379,7 @@ mod tests {
             local_compute_device: ComputeDevice::Auto,
             local_idle_unload_sec: 300,
             cloud_api_enabled,
+            widget: Default::default(),
         }
     }
 
