@@ -171,7 +171,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `runtime/mod.rs` | Limits and timeouts, `ALLOWED_ROUTES`, `validate_api_base_url` |
 | `runtime/hotkeys.rs` | Global shortcuts, Escape to cancel, target window capture |
 | `runtime/window.rs` | Creates or focuses `main` |
-| `runtime/widget.rs` | Widget geometry: puts the window at its saved dock or position, and checks it every 2 s |
+| `runtime/widget.rs` | Widget window: puts it at its saved dock or position (checked every 2 s), decides click-through (`update_hit_test`) and sends the target app category (`publish_category`) |
 | `runtime/updater.rs` | `UpdaterManager`: schedule, download, install, What's New state |
 | `runtime/autostart.rs` | Launch at startup |
 | `runtime/mic_permission.rs` | Allows the microphone for the app's own origin in WebView2 |
@@ -202,6 +202,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `history:updated` | all | Reload history |
 | `provider:changed` | all | Base URL or API key changed |
 | `widget:changed` | all | Widget settings or a hotkey changed; listeners call `get_settings` |
+| `widget:app-category` | `widget` | Kind of target app (`email`, `chat`, `code`, `docs`, `general`), sent only on change. Never the process name or window title |
 | `local-model:progress` | all | Download progress |
 | `updater:status` | all | Updater state |
 
@@ -244,7 +245,7 @@ sequenceDiagram
   P-->>W: TranscribeResult
 ```
 
-1. **Hotkey.** `runtime/hotkeys.rs` maps the shortcut to `dictate`, `dictate-raw` or `translate`. It records the target window before the widget reacts.
+1. **Hotkey.** `runtime/hotkeys.rs` maps the shortcut to `dictate`, `dictate-raw` or `translate`. It records the target window before the widget reacts, and sends that app's category for the widget badge. The category stays until the run ends.
 2. **Audio capture.** `MicRecorder` records through the browser API. Silent or too-short audio stops here. Cloud engines accept WebM if WAV encoding fails; local engines need WAV.
 3. **Command.** `commands/transcription.rs` checks the ID, MIME type, duration and size. `RunSlots` allows one run at a time.
 4. **Speech to text.** `settings.stt_engine` selects `transcribe_audio` (cloud) or `transcribe_local`. Dictionary words are passed as a hint where the engine supports it.
@@ -268,6 +269,8 @@ Escape is registered only while a run is active. It sends `hotkey:cancel-recordi
 `set_settings` validates and saves the change, and registers the hotkeys again when they changed. If registration fails, it restores the old hotkeys. `get_settings` never returns the API key; it returns `hasApiKey`.
 
 The `widget` object in `config.json` holds the dock, a position ratio and a monitor name, never pixels. A partial `widget` patch is merged and rejected as a whole if any value is invalid. An invalid `widget` on disk resets only itself. `runtime/widget.rs` computes the position from the target monitor's work area and scale; a missing monitor falls back to the primary one without changing the saved name.
+
+The widget window is 380×104 and `focusable: false`, so clicking it does not take focus from the app being typed into. It is always shown; auto-hide only hides it in CSS, so `update_hit_test` makes it click-through while it is idle. With `display: always` it takes clicks, including on the clear area around the pill. A 500 ms loop updates the app badge while the widget is always visible and idle. Theme `auto` follows Windows through `prefers-color-scheme`.
 
 ### 5.5 Update
 

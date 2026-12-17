@@ -4,6 +4,7 @@ use crate::app_state::{AppState, WidgetState};
 use crate::pipeline::{fail, run_transcription as pipeline_run, PipelineServices, RecordingMode, TranscribeResult};
 use crate::runtime::{MAX_AUDIO_BYTES, MAX_RECORDING_SEC, MIN_RECORDING_MS, RECORDER_STOP_TIMEOUT_MS};
 use crate::runtime::hotkeys::set_escape_cancel;
+use crate::runtime::widget::update_hit_test;
 use crate::storage::settings::is_eleven_labs;
 
 /// The widget sends a `crypto.randomUUID()`; bound it so the abort map can't grow by huge keys.
@@ -81,8 +82,14 @@ pub fn set_recording_state(app_state: State<'_, AppState>, state: String) -> Res
     let Some(widget_state) = WidgetState::from_str(&state) else {
         return Ok(());
     };
-    app_state.set_hotkey_pending(false);
+    // Store before clearing pending: the idle app observer reads them in reverse.
     *app_state.recording_state.lock() = widget_state;
+    app_state.set_hotkey_pending(false);
+    update_hit_test(&app_state.app_handle);
+    if widget_state == WidgetState::Idle {
+        // Also covers a widget that was not listening yet at startup.
+        app_state.widget.forget_category();
+    }
     let needs_escape = matches!(
         widget_state,
         WidgetState::Starting | WidgetState::Recording | WidgetState::Processing

@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::models::{LocalModelProgress, ModelManager};
 use crate::pipeline::provider::http_client;
+use crate::runtime::widget::WidgetRuntime;
 use crate::storage::app_profiles::AppProfilesStore;
 use crate::storage::dictionary::DictionaryStore;
 use crate::storage::history::HistoryStore;
@@ -94,6 +95,7 @@ pub struct AppState {
     pub recording_state: Mutex<WidgetState>,
     pub hotkey_pending_since: AtomicU64,
     pub pending_foreground: Mutex<Option<ForegroundWindow>>,
+    pub widget: WidgetRuntime,
 }
 
 impl AppState {
@@ -133,6 +135,7 @@ impl AppState {
             recording_state: Mutex::new(WidgetState::Idle),
             hotkey_pending_since: AtomicU64::new(0),
             pending_foreground: Mutex::new(None),
+            widget: WidgetRuntime::default(),
         }
     }
 

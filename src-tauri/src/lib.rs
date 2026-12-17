@@ -162,6 +162,7 @@ pub fn run() {
         runtime::autostart::apply_launch_at_startup(app.handle(), settings.launch_at_startup);
         let _ = runtime::hotkeys::register_hotkeys(app.handle().clone());
         runtime::widget::place(app.handle());
+        runtime::widget::update_hit_test(app.handle());
         runtime::widget::start_tick(app.handle().clone());
         // The widget records audio; grant our own origin the mic (Issue #2).
         if let Some(widget) = app.get_webview_window("widget") {

@@ -86,6 +86,7 @@ pub fn set_settings(
 
     if updated.widget != previous.widget || hotkeys_changed {
         crate::runtime::widget::place(&state.app_handle);
+        crate::runtime::widget::update_hit_test(&state.app_handle);
         state.emit_widget_changed();
     }
 
