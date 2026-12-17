@@ -115,6 +115,7 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
             WidgetState::Starting | WidgetState::Processing
         )
         || state.runs.is_busy()
+        || state.widget.is_menu_open()
     {
         return;
     }

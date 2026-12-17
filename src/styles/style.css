@@ -121,6 +121,8 @@ body {
   flex-shrink: 0;
   min-width: 320px;
   max-width: 368px;
+  /* The wrapper lets the pointer through; the pill itself takes drag and right click. */
+  pointer-events: auto;
   align-items: center;
   gap: 8px;
   padding: 0 10px 0 14px;
@@ -136,6 +138,25 @@ body {
 #pill-wrap[data-state='skipped'] #pill {
   background: var(--w-error-bg);
   color: var(--w-error);
+}
+#pill-wrap { user-select: none; }
+/* Six dots; the whole pill drags, this only shows that it can. */
+#drag-handle {
+  width: 10px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-right: -2px;
+  cursor: grab;
+  opacity: 0.32;
+  color: var(--w-muted);
+  background: radial-gradient(circle, currentColor 1.5px, transparent 2px) 0 0 / 5px 4.67px;
+}
+#drag-handle:hover { opacity: 0.9; color: var(--w-accent); }
+#drag-handle:active { cursor: grabbing; }
+#pill-wrap[data-locked='true'] #drag-handle { display: none; }
+#pill-wrap[data-snap='true'] #pill {
+  outline: 2px dashed var(--w-accent);
+  outline-offset: 3px;
 }
 #pill-logo { width: 20px; height: 20px; flex-shrink: 0; }
 #pill-wrap:is([data-state='idle'], [data-state='skipped']) #pill-logo {

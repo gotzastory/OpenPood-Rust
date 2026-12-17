@@ -2,33 +2,52 @@
 //! The config stores a dock, a ratio and a monitor name, never pixels, so the
 //! position is recomputed for any DPI or monitor layout.
 
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition};
+use serde_json::{json, Value};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition, WebviewWindow};
 
 use crate::app_state::{AppState, WidgetState};
+use crate::commands::settings::apply_settings;
 use crate::runtime::{
-    WIDGET_HEIGHT_LOGICAL, WIDGET_MARGIN_LOGICAL, WIDGET_PLACE_EVERY_TICKS, WIDGET_TICK_MS,
-    WIDGET_WIDTH_LOGICAL,
+    WIDGET_DRAG_FRAME_MS, WIDGET_DRAG_MAX_SECS, WIDGET_DRAG_THRESHOLD_LOGICAL,
+    WIDGET_HEIGHT_LOGICAL, WIDGET_MARGIN_LOGICAL, WIDGET_PLACE_EVERY_TICKS,
+    WIDGET_SNAP_DISTANCE_LOGICAL, WIDGET_TICK_MS, WIDGET_WIDTH_LOGICAL,
 };
 use crate::storage::app_profiles::AppCategory;
 use crate::storage::settings::{Dock, WidgetDisplay, WidgetSettings};
-use crate::windows_host::{capture_foreground, ForegroundWindow};
+use crate::windows_host::{capture_foreground, restore_foreground, ForegroundWindow};
 
 pub const WIDGET_LABEL: &str = "widget";
+
+const MENU_MODE_BADGE: &str = "widget_mode_badge";
+const MENU_APP_BADGE: &str = "widget_app_badge";
+const MENU_LOCK: &str = "widget_lock";
+const MENU_RESET: &str = "widget_reset_position";
 
 /// What the widget window was last told, so only changes are sent.
 #[derive(Default)]
 pub struct WidgetRuntime {
     click_through: Mutex<Option<bool>>,
     last_category: Mutex<Option<AppCategory>>,
+    /// Set for as long as the drag task owns the window position.
+    dragging: AtomicBool,
+    /// The only thing others tell the drag task: the button is up.
+    released: AtomicBool,
+    menu_open: AtomicBool,
 }
 
 impl WidgetRuntime {
     /// Send the next category even if it equals the previous one.
     pub fn forget_category(&self) {
         *self.last_category.lock() = None;
+    }
+
+    pub fn is_menu_open(&self) -> bool {
+        self.menu_open.load(Ordering::SeqCst)
     }
 }
 
@@ -159,10 +178,8 @@ fn target(area: &Area, widget: &WidgetSettings) -> (i32, i32) {
 }
 
 /// The dock within snapping distance of `pos`, the closest one if several are.
-// Used by dragging, which arrives in the next step of this feature.
-#[cfg_attr(not(test), allow(dead_code))]
 fn nearest_dock(area: &Area, pos: (i32, i32)) -> Option<Dock> {
-    let limit = crate::runtime::WIDGET_SNAP_DISTANCE_LOGICAL * area.scale;
+    let limit = WIDGET_SNAP_DISTANCE_LOGICAL * area.scale;
     [
         Dock::TopLeft,
         Dock::TopCenter,
@@ -186,7 +203,6 @@ fn nearest_dock(area: &Area, pos: (i32, i32)) -> Option<Dock> {
 }
 
 /// `pos` as a share of the free space, the form `Dock::Custom` stores.
-#[cfg_attr(not(test), allow(dead_code))]
 fn to_ratio(area: &Area, pos: (i32, i32)) -> (f64, f64) {
     let (free_x, free_y) = free_space(area);
     let ratio = |offset: i32, free: i32| {
@@ -197,6 +213,37 @@ fn to_ratio(area: &Area, pos: (i32, i32)) -> (f64, f64) {
         }
     };
     (ratio(pos.0 - area.x, free_x), ratio(pos.1 - area.y, free_y))
+}
+
+/// `pos` pulled back so the whole window is inside the work area.
+fn inside(area: &Area, pos: (i32, i32)) -> (i32, i32) {
+    let (free_x, free_y) = free_space(area);
+    (
+        pos.0.clamp(area.x, area.x + free_x),
+        pos.1.clamp(area.y, area.y + free_y),
+    )
+}
+
+/// What to save for a window dropped at `pos`.
+fn drop_patch(area: &Area, snap: bool, pos: (i32, i32), monitor: &str) -> Value {
+    let pos = inside(area, pos);
+    let dock = snap
+        .then(|| nearest_dock(area, pos))
+        .flatten()
+        .unwrap_or(Dock::Custom);
+    let (x, y) = to_ratio(area, pos);
+    json!({ "dock": dock, "x": x, "y": y, "monitor": monitor })
+}
+
+fn area_of(monitor: &Monitor) -> Area {
+    let work = monitor.work_area();
+    Area {
+        x: work.position.x,
+        y: work.position.y,
+        w: work.size.width as i32,
+        h: work.size.height as i32,
+        scale: monitor.scale_factor(),
+    }
 }
 
 /// The saved monitor, else the primary one, else the first. The saved name is
@@ -216,7 +263,19 @@ fn pick_monitor<T>(
 }
 
 /// Move the widget to its saved position. Safe to call at any time.
+///
+/// Reading the settings and moving must happen in one turn of the main thread:
+/// from another thread the monitor queries wait while a menu is open, and the
+/// window would then move to a position that has since changed.
 pub fn place(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || place_now(&handle));
+}
+
+fn place_now(app: &AppHandle) {
+    if app.state::<AppState>().widget.dragging.load(Ordering::SeqCst) {
+        return;
+    }
     let Some(win) = app.get_webview_window(WIDGET_LABEL) else {
         return;
     };
@@ -229,18 +288,185 @@ pub fn place(app: &AppHandle) {
     ) else {
         return;
     };
-    let work = monitor.work_area();
-    let area = Area {
-        x: work.position.x,
-        y: work.position.y,
-        w: work.size.width as i32,
-        h: work.size.height as i32,
-        scale: monitor.scale_factor(),
-    };
-    let (x, y) = target(&area, &widget);
+    let (x, y) = target(&area_of(&monitor), &widget);
     let wanted = PhysicalPosition::new(x, y);
     if win.outer_position().ok() != Some(wanted) {
         let _ = win.set_position(wanted);
+    }
+}
+
+/// Save a change made on the widget itself, the same way the settings page does.
+fn save(app: &AppHandle, patch: Value) {
+    let state = app.state::<AppState>();
+    if apply_settings(&state, json!({ "widget": patch })).is_err() {
+        let _ = crate::notify_failure(app, "OpenPood", "บันทึกการตั้งค่าวิดเจ็ตไม่สำเร็จ");
+    }
+}
+
+/// The left button went down on the widget. It never takes the focus: the
+/// window is moved from here instead of by a native title bar drag.
+pub fn start_drag(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(WIDGET_LABEL) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    if state.settings.widget().locked {
+        return;
+    }
+    let (Ok(cursor), Ok(origin), Ok(scale)) = (
+        app.cursor_position(),
+        win.outer_position(),
+        win.scale_factor(),
+    ) else {
+        return;
+    };
+    if state.widget.dragging.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    state.widget.released.store(false, Ordering::SeqCst);
+    // Where the pointer holds the window, in logical pixels so it survives a DPI change.
+    let grab = (
+        (cursor.x - f64::from(origin.x)) / scale,
+        (cursor.y - f64::from(origin.y)) / scale,
+    );
+    tauri::async_runtime::spawn(follow_cursor(app.clone(), win, grab, cursor));
+}
+
+pub fn end_drag(app: &AppHandle) {
+    app.state::<AppState>()
+        .widget
+        .released
+        .store(true, Ordering::SeqCst);
+}
+
+/// Owns the drag from start to save, so nothing else has to synchronise with it.
+/// A lost cursor or a release that never arrives ends it without saving.
+async fn follow_cursor(
+    app: AppHandle,
+    win: WebviewWindow,
+    grab: (f64, f64),
+    start: PhysicalPosition<f64>,
+) {
+    let state = app.state::<AppState>();
+    let snap = state.settings.widget().snap;
+    let began = Instant::now();
+    let mut interval = tokio::time::interval(Duration::from_millis(WIDGET_DRAG_FRAME_MS));
+    let (mut moved, mut ringed) = (false, false);
+    while began.elapsed() < Duration::from_secs(WIDGET_DRAG_MAX_SECS) {
+        interval.tick().await;
+        let released = state.widget.released.load(Ordering::SeqCst);
+        let (Ok(cursor), Ok(Some(monitor))) = (app.cursor_position(), win.current_monitor()) else {
+            break;
+        };
+        let area = area_of(&monitor);
+        // A click must not move the widget.
+        moved |= (cursor.x - start.x).hypot(cursor.y - start.y)
+            >= WIDGET_DRAG_THRESHOLD_LOGICAL * area.scale;
+        if moved {
+            let pos = (
+                (cursor.x - grab.0 * area.scale).round() as i32,
+                (cursor.y - grab.1 * area.scale).round() as i32,
+            );
+            let _ = win.set_position(PhysicalPosition::new(pos.0, pos.1));
+            // Only a ring while dragging; the widget jumps once, on release.
+            let near = !released && snap && nearest_dock(&area, inside(&area, pos)).is_some();
+            if near != ringed && app.emit_to(WIDGET_LABEL, "widget:snap", near).is_ok() {
+                ringed = near;
+            }
+            if released {
+                let name = monitor.name().map(String::as_str).unwrap_or_default();
+                save(&app, drop_patch(&area, snap, pos, name));
+            }
+        }
+        if released {
+            break;
+        }
+    }
+    if ringed {
+        let _ = app.emit_to(WIDGET_LABEL, "widget:snap", false);
+    }
+    state.widget.dragging.store(false, Ordering::SeqCst);
+    place(&app);
+}
+
+/// Right click on the widget. Ignored during a run.
+pub fn show_menu(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let resting = matches!(
+        *state.recording_state.lock(),
+        WidgetState::Idle | WidgetState::Skipped
+    );
+    if !resting
+        || state.is_hotkey_pending()
+        || state.widget.dragging.load(Ordering::SeqCst)
+        || state.widget.menu_open.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    let app = app.clone();
+    // `popup_menu` returns only when the menu closes.
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = popup_menu(&app) {
+            eprintln!("[widget] context menu failed: {err}");
+        }
+        app.state::<AppState>()
+            .widget
+            .menu_open
+            .store(false, Ordering::SeqCst);
+    });
+}
+
+fn popup_menu(app: &AppHandle) -> tauri::Result<()> {
+    let Some(win) = app.get_webview_window(WIDGET_LABEL) else {
+        return Ok(());
+    };
+    let widget = app.state::<AppState>().settings.widget();
+    let check = |id: &str, text: &str, on: bool| {
+        CheckMenuItem::with_id(app, id, text, true, on, None::<&str>)
+    };
+    let menu = Menu::with_items(
+        app,
+        &[
+            &check(MENU_MODE_BADGE, "แสดงป้ายโหมด", widget.show_mode_badge)?,
+            &check(MENU_APP_BADGE, "แสดงป้ายแอป", widget.show_app_badge)?,
+            &check(MENU_LOCK, "ล็อกตำแหน่ง", widget.locked)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(
+                app,
+                MENU_RESET,
+                "รีเซ็ตตำแหน่ง (กลางล่าง)",
+                true,
+                None::<&str>,
+            )?,
+        ],
+    )?;
+    let previous = capture_foreground().map(|fg| fg.hwnd);
+    let shown = win.popup_menu(&menu);
+    // Windows activates the widget to show its menu. Hand the focus back,
+    // unless the user has already clicked somewhere else.
+    if let (Some(previous), Ok(own)) = (previous, win.hwnd()) {
+        if capture_foreground().is_some_and(|fg| fg.hwnd == own.0 as isize) {
+            restore_foreground(previous);
+        }
+    }
+    shown
+}
+
+/// The widget settings a context menu item changes; `None` for other menus' ids.
+fn menu_patch(id: &str, widget: &WidgetSettings) -> Option<Value> {
+    Some(match id {
+        MENU_MODE_BADGE => json!({ "showModeBadge": !widget.show_mode_badge }),
+        MENU_APP_BADGE => json!({ "showAppBadge": !widget.show_app_badge }),
+        MENU_LOCK => json!({ "locked": !widget.locked }),
+        MENU_RESET => json!({ "dock": Dock::BottomCenter, "monitor": "" }),
+        _ => return None,
+    })
+}
+
+pub fn on_menu_event(app: &AppHandle, id: &str) {
+    let widget = app.state::<AppState>().settings.widget();
+    if let Some(patch) = menu_patch(id, &widget) {
+        save(app, patch);
     }
 }
 
@@ -385,5 +611,38 @@ mod tests {
         assert_eq!(pick_monitor(all.clone(), Some("main"), "", name), Some("main"));
         assert_eq!(pick_monitor(all, None, "gone", name), Some("left"));
         assert_eq!(pick_monitor(Vec::new(), None, "gone", name), None);
+    }
+
+    #[test]
+    fn a_drop_docks_within_range_and_stays_put_outside_it() {
+        let screen = area(-1920, 0, 1920, 1040, 1.0);
+        let home = target(&screen, &docked(Dock::BottomCenter));
+        let near = (home.0 + 20, home.1 - 20);
+        assert_eq!(drop_patch(&screen, true, near, "A")["dock"], "bottom-center");
+        assert_eq!(drop_patch(&screen, true, near, "A")["monitor"], "A");
+        assert_eq!(drop_patch(&screen, false, near, "A")["dock"], "custom");
+        assert_eq!(drop_patch(&screen, true, (-1400, 400), "A")["dock"], "custom");
+    }
+
+    #[test]
+    fn a_drop_off_screen_is_pulled_back_into_the_work_area() {
+        let screen = area(0, 0, 1920, 1040, 1.0);
+        let patch = drop_patch(&screen, false, (5000, -300), "");
+        assert_eq!((patch["x"].as_f64(), patch["y"].as_f64()), (Some(1.0), Some(0.0)));
+    }
+
+    #[test]
+    fn menu_items_toggle_or_reset_and_other_ids_are_ignored() {
+        let widget = WidgetSettings::default();
+        assert_eq!(menu_patch(MENU_LOCK, &widget), Some(json!({ "locked": true })));
+        assert_eq!(
+            menu_patch(MENU_MODE_BADGE, &widget),
+            Some(json!({ "showModeBadge": false }))
+        );
+        assert_eq!(
+            menu_patch(MENU_RESET, &widget),
+            Some(json!({ "dock": "bottom-center", "monitor": "" }))
+        );
+        assert_eq!(menu_patch("quit", &widget), None);
     }
 }
