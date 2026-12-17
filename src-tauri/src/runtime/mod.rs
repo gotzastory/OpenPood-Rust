@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod hotkeys;
 pub mod mic_permission;
 pub mod updater;
+pub mod widget;
 pub mod window;
 
 pub const STT_TIMEOUT_MS: u64 = 120_000;
