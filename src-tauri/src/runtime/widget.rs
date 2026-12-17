@@ -4,16 +4,110 @@
 
 use std::time::Duration;
 
-use tauri::{AppHandle, Manager, Monitor, PhysicalPosition};
+use parking_lot::Mutex;
+use tauri::{AppHandle, Emitter, Manager, Monitor, PhysicalPosition};
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, WidgetState};
 use crate::runtime::{
     WIDGET_HEIGHT_LOGICAL, WIDGET_MARGIN_LOGICAL, WIDGET_PLACE_EVERY_TICKS, WIDGET_TICK_MS,
     WIDGET_WIDTH_LOGICAL,
 };
-use crate::storage::settings::{Dock, WidgetSettings};
+use crate::storage::app_profiles::AppCategory;
+use crate::storage::settings::{Dock, WidgetDisplay, WidgetSettings};
+use crate::windows_host::{capture_foreground, ForegroundWindow};
 
 pub const WIDGET_LABEL: &str = "widget";
+
+/// What the widget window was last told, so only changes are sent.
+#[derive(Default)]
+pub struct WidgetRuntime {
+    click_through: Mutex<Option<bool>>,
+    last_category: Mutex<Option<AppCategory>>,
+}
+
+impl WidgetRuntime {
+    /// Send the next category even if it equals the previous one.
+    pub fn forget_category(&self) {
+        *self.last_category.lock() = None;
+    }
+}
+
+/// An idle auto-hide widget is invisible, so the mouse must go through it.
+fn click_through(display: WidgetDisplay, state: WidgetState) -> bool {
+    display != WidgetDisplay::Always && state == WidgetState::Idle
+}
+
+/// The only caller of `set_ignore_cursor_events`.
+pub fn update_hit_test(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(WIDGET_LABEL) else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let mut last = state.widget.click_through.lock();
+    let display = state.settings.widget().display;
+    let through = click_through(display, *state.recording_state.lock());
+    if *last != Some(through) && win.set_ignore_cursor_events(through).is_ok() {
+        *last = Some(through);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The paste target captured when a run starts.
+    Run,
+    /// The foreground window watched while the widget waits.
+    Idle,
+}
+
+/// Tell the widget which kind of app is targeted. Only the category leaves
+/// this function: never the process name or window title.
+pub fn publish_category(app: &AppHandle, fg: Option<&ForegroundWindow>, source: Source) {
+    let state = app.state::<AppState>();
+    let mut last = state.widget.last_category.lock();
+    // Checked under the lock so an old value never replaces a run's category.
+    // Pending first: `set_recording_state` stores the state before clearing it.
+    if source == Source::Idle
+        && (state.is_hotkey_pending()
+            || !matches!(
+                *state.recording_state.lock(),
+                WidgetState::Idle | WidgetState::Skipped
+            ))
+    {
+        return;
+    }
+    let category = state
+        .app_profiles
+        .resolve_for_process(fg.and_then(|w| w.process_name.as_deref()))
+        .category;
+    if *last != Some(category)
+        && app
+            .emit_to(WIDGET_LABEL, "widget:app-category", category)
+            .is_ok()
+    {
+        *last = Some(category);
+    }
+}
+
+fn is_own_process(name: Option<&str>) -> bool {
+    let exe = std::env::current_exe().ok();
+    let own = exe.as_deref().and_then(|p| p.file_stem()?.to_str());
+    matches!((name, own), (Some(a), Some(b)) if a.eq_ignore_ascii_case(b))
+}
+
+/// Follow the foreground app while an always-visible widget shows its badge.
+fn watch_idle_app(app: &AppHandle) {
+    let widget = app.state::<AppState>().settings.widget();
+    if widget.display != WidgetDisplay::Always || !widget.show_app_badge {
+        return;
+    }
+    let Some(fg) = capture_foreground() else {
+        return;
+    };
+    // Keep the previous badge while OpenPood itself is in front.
+    if !is_own_process(fg.process_name.as_deref()) {
+        publish_category(app, Some(&fg), Source::Idle);
+    }
+}
 
 /// A monitor work area in physical pixels.
 #[derive(Debug, Clone, Copy)]
@@ -161,6 +255,7 @@ pub fn start_tick(app: AppHandle) {
             if ticks == 0 {
                 place(&app);
             }
+            watch_idle_app(&app);
         }
     });
 }
@@ -178,6 +273,15 @@ mod tests {
         Dock::BottomCenter,
         Dock::BottomRight,
     ];
+
+    #[test]
+    fn only_an_idle_auto_hide_widget_is_click_through() {
+        use WidgetState::*;
+        for state in [Idle, Starting, Recording, Processing, Skipped] {
+            assert_eq!(click_through(WidgetDisplay::AutoHide, state), state == Idle);
+            assert!(!click_through(WidgetDisplay::Always, state));
+        }
+    }
 
     fn area(x: i32, y: i32, w: i32, h: i32, scale: f64) -> Area {
         Area { x, y, w, h, scale }
@@ -225,7 +329,7 @@ mod tests {
         }
         // Same numbers as v0.2.4 for the default position at 100%.
         let a = area(0, 0, 1920, 1040, 1.0);
-        assert_eq!(target(&a, &WidgetSettings::default()), (800, 934));
+        assert_eq!(target(&a, &WidgetSettings::default()), (770, 920));
     }
 
     #[test]

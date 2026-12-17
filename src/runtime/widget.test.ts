@@ -10,7 +10,12 @@ vi.mock('./recorder', () => ({
 let toggle: (mode: 'dictate' | 'translate') => void;
 let cancel: () => void;
 let unload: () => void;
-let pill: { dataset: { state: string } };
+let pill: { dataset: Record<string, string> };
+let modeBadge: { textContent: string; hidden: boolean; dataset: Record<string, string> };
+let appBadge: { innerHTML: string; hidden: boolean };
+let idleHotkey: { textContent: string };
+let widgetChanged: () => void;
+let appCategory: (category: 'code' | 'chat') => void;
 let skippedText: { textContent: string };
 let api: {
   getSettings: ReturnType<typeof vi.fn>; setRecordingState: ReturnType<typeof vi.fn>; runTranscription: ReturnType<typeof vi.fn>;
@@ -29,7 +34,11 @@ beforeEach(() => {
   };
   pill = { dataset: { state: 'idle' } };
   skippedText = { textContent: '' };
-  const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, 'skipped-text': skippedText, wave: {
+  modeBadge = { textContent: '', hidden: false, dataset: {} };
+  appBadge = { innerHTML: '', hidden: false };
+  idleHotkey = { textContent: '' };
+  const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, 'skipped-text': skippedText,
+    'mode-badge': modeBadge, 'app-badge': appBadge, 'idle-hotkey': idleHotkey, wave: {
     width: 160, height: 28, getContext: () => ({ clearRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn() }),
   } };
   vi.stubGlobal('document', { getElementById: (id: string) => elements[id] });
@@ -39,12 +48,15 @@ beforeEach(() => {
       ...api,
       onToggleRecording: (callback: typeof toggle) => { toggle = callback; return vi.fn(); },
       onCancelRecording: (callback: typeof cancel) => { cancel = callback; return vi.fn(); },
+      onWidgetChanged: (callback: typeof widgetChanged) => { widgetChanged = callback; return vi.fn(); },
+      onWidgetAppCategory: (callback: typeof appCategory) => { appCategory = callback; return vi.fn(); },
     },
     addEventListener: (_event: string, callback: typeof unload) => { unload = callback; },
   });
   vi.stubGlobal('requestAnimationFrame', vi.fn().mockReturnValue(1));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   mountWidget({ innerHTML: '' } as HTMLElement);
+  api.getSettings.mockClear(); // mount reads the widget settings once
 });
 afterEach(() => { unload(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -72,8 +84,11 @@ describe('widget asynchronous transitions', () => {
     mocks.start.mockRejectedValue(new Error('audio context failed'));
     toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.cancel).toHaveBeenCalledOnce();
-    expect(pill.dataset.state).toBe('idle');
+    expect(pill.dataset.state).toBe('skipped');
+    expect(skippedText.textContent).toBe('เปิดไมโครโฟนไม่สำเร็จ');
     expect(api.reportRecordingError).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(pill.dataset.state).toBe('idle');
   });
   it('falls back only when the saved device is missing', async () => {
     api.getSettings.mockResolvedValue({ ...settings, micDeviceId: 'missing-device' });
@@ -87,7 +102,7 @@ describe('widget asynchronous transitions', () => {
     mocks.start.mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
     toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
     expect(mocks.start).toHaveBeenCalledOnce();
-    expect(pill.dataset.state).toBe('idle');
+    expect(pill.dataset.state).toBe('skipped');
   });
   it('stops capture without waiting for another settings IPC', async () => {
     toggle('dictate'); await vi.advanceTimersByTimeAsync(0);
@@ -126,5 +141,26 @@ describe('widget asynchronous transitions', () => {
     expect(pill.dataset.state).toBe('skipped');
     await vi.advanceTimersByTimeAsync(1);
     expect(pill.dataset.state).toBe('idle');
+  });
+  it('keeps the run mode on the badge and returns to Dictate when idle', async () => {
+    toggle('translate'); await vi.advanceTimersByTimeAsync(0);
+    expect(modeBadge.textContent).toBe('Translate');
+    cancel();
+    expect(modeBadge.textContent).toBe('Dictate');
+  });
+  it('shows the app category it is told', () => {
+    expect(appBadge.innerHTML).toContain('General');
+    appCategory('code');
+    expect(appBadge.innerHTML).toContain('<span>Code</span>');
+  });
+  it('applies widget settings when they change', async () => {
+    api.getSettings.mockResolvedValue({ ...settings, hotkey: 'Control+Space', widget: {
+      display: 'always', theme: 'dark', dock: 'top-left', x: 0, y: 1, showModeBadge: false, showAppBadge: true,
+    } });
+    widgetChanged(); await vi.advanceTimersByTimeAsync(0);
+    expect(pill.dataset).toMatchObject({ display: 'always', theme: 'dark', flip: 'true' });
+    expect(modeBadge.hidden).toBe(true);
+    expect(appBadge.hidden).toBe(false);
+    expect(idleHotkey.textContent).toBe('Ctrl+Space');
   });
 });
