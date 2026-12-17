@@ -46,9 +46,10 @@ function beep(freq: number) {
 export function mountWidget(root: HTMLElement) {
   // Theme, visibility and caption side are data attributes styled in style.css.
   root.innerHTML = `
-    <div id="pill-wrap" data-state="idle" data-display="auto-hide" data-theme="auto" data-flip="false" class="group">
+    <div id="pill-wrap" data-state="idle" data-display="auto-hide" data-theme="auto" data-flip="false" data-locked="false" data-snap="false" class="group">
       <div id="mic-label" class="truncate empty:hidden"></div>
       <div id="pill">
+        <span id="drag-handle" title="ลากเพื่อย้าย" aria-hidden="true"></span>
         <img id="pill-logo" src="./brand/openpood-symbol.png" alt="" width="20" height="20" />
         <div id="pill-center">
           <div id="idle-content">
@@ -75,6 +76,7 @@ export function mountWidget(root: HTMLElement) {
   const skippedText = document.getElementById("skipped-text")!;
   const pillWrap = document.getElementById("pill-wrap")!;
   const micLabel = document.getElementById("mic-label")!;
+  const pill = document.getElementById("pill")!;
   const modeBadge = document.getElementById("mode-badge")!;
   const appBadge = document.getElementById("app-badge")!;
   const idleHotkey = document.getElementById("idle-hotkey")!;
@@ -101,6 +103,8 @@ export function mountWidget(root: HTMLElement) {
   const waveData = new Uint8Array(32);
   let accent = "#f74c00";
   let settingsRead = 0;
+  let locked = false;
+  let dragging = false;
 
   function showMode(mode: RecordingMode) {
     modeBadge.textContent = MODE_BADGE[mode];
@@ -117,6 +121,8 @@ export function mountWidget(root: HTMLElement) {
     if (!widget) return;
     pillWrap.dataset.display = widget.display;
     pillWrap.dataset.theme = widget.theme;
+    pillWrap.dataset.locked = String(widget.locked);
+    locked = widget.locked;
     // The caption goes below the pill when the widget sits in the top half.
     pillWrap.dataset.flip = String(
       widget.dock.startsWith("top") || (widget.dock === "custom" && widget.y < 0.5),
@@ -311,10 +317,36 @@ export function mountWidget(root: HTMLElement) {
     }
   }
 
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    window.openpood.widgetDragEnd();
+  }
+
+  pill.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || locked || dragging) return;
+    dragging = true;
+    pill.setPointerCapture(event.pointerId);
+    window.openpood.widgetDragStart();
+  });
+  pill.addEventListener('pointerup', endDrag);
+  pill.addEventListener('pointercancel', endDrag);
+  pill.addEventListener('lostpointercapture', endDrag);
+  // A release that happened outside the webview still shows up here.
+  pill.addEventListener('pointermove', (event) => {
+    if (event.buttons === 0) endDrag();
+  });
+  // No browser menu anywhere in the window; the pill opens the native one.
+  window.addEventListener('contextmenu', (event) => event.preventDefault());
+  pill.addEventListener('contextmenu', () => window.openpood.widgetShowMenu());
+
   const unsubscribeToggle = window.openpood.onToggleRecording(toggleFromHotkey);
   const unsubscribeCancel = window.openpood.onCancelRecording(cancelRecording);
   const unsubscribeChanged = window.openpood.onWidgetChanged(() => void refreshWidgetSettings());
   const unsubscribeCategory = window.openpood.onWidgetAppCategory(showAppCategory);
+  const unsubscribeSnap = window.openpood.onWidgetSnap((near) => {
+    pillWrap.dataset.snap = String(near);
+  });
   window.addEventListener('beforeunload', () => {
     ++session;
     stopWave();
@@ -324,6 +356,7 @@ export function mountWidget(root: HTMLElement) {
     unsubscribeCancel();
     unsubscribeChanged();
     unsubscribeCategory();
+    unsubscribeSnap();
   }, { once: true });
   showAppCategory("general");
   setState('idle');

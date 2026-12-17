@@ -62,6 +62,13 @@ pub fn set_settings(
     state: State<'_, AppState>,
     partial: serde_json::Value,
 ) -> Result<RendererSettings, String> {
+    apply_settings(&state, partial)?;
+    Ok(state.renderer_settings())
+}
+
+/// Save settings and apply what changed. The widget's drag and context menu use
+/// this too, so a change behaves the same wherever it was made.
+pub(crate) fn apply_settings(state: &AppState, partial: serde_json::Value) -> Result<(), String> {
     let previous = state.settings.get();
     let api_key_changed = partial
         .get("apiKey")
@@ -111,5 +118,5 @@ pub fn set_settings(
         state.emit_provider_changed();
     }
 
-    Ok(state.renderer_settings())
+    Ok(())
 }

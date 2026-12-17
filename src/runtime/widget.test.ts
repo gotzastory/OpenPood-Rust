@@ -11,6 +11,9 @@ let toggle: (mode: 'dictate' | 'translate') => void;
 let cancel: () => void;
 let unload: () => void;
 let pill: { dataset: Record<string, string> };
+let windowContextMenu: (event: object) => void;
+let pillEvents: Record<string, (event: object) => void>;
+let widgetSnap: (near: boolean) => void;
 let modeBadge: { textContent: string; hidden: boolean; dataset: Record<string, string> };
 let appBadge: { innerHTML: string; hidden: boolean };
 let idleHotkey: { textContent: string };
@@ -20,6 +23,7 @@ let skippedText: { textContent: string };
 let api: {
   getSettings: ReturnType<typeof vi.fn>; setRecordingState: ReturnType<typeof vi.fn>; runTranscription: ReturnType<typeof vi.fn>;
   cancelTranscription: ReturnType<typeof vi.fn>; reportRecordingError: ReturnType<typeof vi.fn>;
+  widgetDragStart: ReturnType<typeof vi.fn>; widgetDragEnd: ReturnType<typeof vi.fn>; widgetShowMenu: ReturnType<typeof vi.fn>;
 };
 const settings = { playSound: false, micDeviceId: '', maxDurationSec: 120 };
 const analyser = { getByteFrequencyData: (data: Uint8Array) => data.fill(0) };
@@ -31,13 +35,16 @@ beforeEach(() => {
   api = {
     getSettings: vi.fn().mockResolvedValue(settings), setRecordingState: vi.fn(),
     runTranscription: vi.fn().mockResolvedValue({ ok: true }), cancelTranscription: vi.fn().mockResolvedValue(undefined), reportRecordingError: vi.fn(),
+    widgetDragStart: vi.fn(), widgetDragEnd: vi.fn(), widgetShowMenu: vi.fn(),
   };
+  pillEvents = {};
   pill = { dataset: { state: 'idle' } };
   skippedText = { textContent: '' };
   modeBadge = { textContent: '', hidden: false, dataset: {} };
   appBadge = { innerHTML: '', hidden: false };
   idleHotkey = { textContent: '' };
-  const elements: Record<string, unknown> = { 'pill-wrap': pill, 'mic-label': { textContent: '' }, 'skipped-text': skippedText,
+  const elements: Record<string, unknown> = { 'pill-wrap': pill,
+    pill: { addEventListener: (type: string, listener: (event: object) => void) => { pillEvents[type] = listener; }, setPointerCapture: vi.fn() }, 'mic-label': { textContent: '' }, 'skipped-text': skippedText,
     'mode-badge': modeBadge, 'app-badge': appBadge, 'idle-hotkey': idleHotkey, wave: {
     width: 160, height: 28, getContext: () => ({ clearRect: vi.fn(), beginPath: vi.fn(), roundRect: vi.fn(), fill: vi.fn() }),
   } };
@@ -50,8 +57,12 @@ beforeEach(() => {
       onCancelRecording: (callback: typeof cancel) => { cancel = callback; return vi.fn(); },
       onWidgetChanged: (callback: typeof widgetChanged) => { widgetChanged = callback; return vi.fn(); },
       onWidgetAppCategory: (callback: typeof appCategory) => { appCategory = callback; return vi.fn(); },
+      onWidgetSnap: (callback: typeof widgetSnap) => { widgetSnap = callback; return vi.fn(); },
     },
-    addEventListener: (_event: string, callback: typeof unload) => { unload = callback; },
+    addEventListener: (event: string, callback: (e: object) => void) => {
+      if (event === 'contextmenu') windowContextMenu = callback;
+      else unload = callback as typeof unload;
+    },
   });
   vi.stubGlobal('requestAnimationFrame', vi.fn().mockReturnValue(1));
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
@@ -162,5 +173,43 @@ describe('widget asynchronous transitions', () => {
     expect(modeBadge.hidden).toBe(true);
     expect(appBadge.hidden).toBe(false);
     expect(idleHotkey.textContent).toBe('Ctrl+Space');
+  });
+});
+
+describe('widget drag and context menu', () => {
+  const press = (button = 0) => pillEvents.pointerdown({ button, pointerId: 1 });
+
+  it('reports one release however many end events arrive', () => {
+    press();
+    pillEvents.pointerup({});
+    pillEvents.lostpointercapture({});
+    pillEvents.pointermove({ buttons: 0 });
+    expect(api.widgetDragStart).toHaveBeenCalledOnce();
+    expect(api.widgetDragEnd).toHaveBeenCalledOnce();
+  });
+  it('ends a drag whose release was only seen as a move without buttons', () => {
+    press();
+    pillEvents.pointermove({ buttons: 1 });
+    expect(api.widgetDragEnd).not.toHaveBeenCalled();
+    pillEvents.pointermove({ buttons: 0 });
+    expect(api.widgetDragEnd).toHaveBeenCalledOnce();
+  });
+  it('does not drag with the right button or while locked', async () => {
+    press(2);
+    api.getSettings.mockResolvedValue({ ...settings, widget: { display: 'always', theme: 'auto', dock: 'custom', y: 0.2, locked: true } });
+    widgetChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    press();
+    expect(api.widgetDragStart).not.toHaveBeenCalled();
+    expect(pill.dataset.locked).toBe('true');
+  });
+  it('replaces the browser menu with the native one and shows the snap ring', () => {
+    const preventDefault = vi.fn();
+    windowContextMenu({ preventDefault });
+    pillEvents.contextmenu({});
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(api.widgetShowMenu).toHaveBeenCalledOnce();
+    widgetSnap(true);
+    expect(pill.dataset.snap).toBe('true');
   });
 });

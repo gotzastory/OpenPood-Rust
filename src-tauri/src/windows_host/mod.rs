@@ -29,6 +29,11 @@ pub fn capture_foreground() -> Option<ForegroundWindow> {
     Some(ForegroundWindow { hwnd, process_name })
 }
 
+/// Bring a window captured earlier back to the front.
+pub fn restore_foreground(hwnd: isize) -> bool {
+    native::restore_foreground(hwnd)
+}
+
 pub fn clipboard_state() -> Result<ClipboardState, String> {
     let sequence = native::clipboard_sequence();
     let flags = native::clipboard_flags()?;

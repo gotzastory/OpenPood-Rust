@@ -171,14 +171,14 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `runtime/mod.rs` | Limits and timeouts, `ALLOWED_ROUTES`, `validate_api_base_url` |
 | `runtime/hotkeys.rs` | Global shortcuts, Escape to cancel, target window capture |
 | `runtime/window.rs` | Creates or focuses `main` |
-| `runtime/widget.rs` | Widget window: puts it at its saved dock or position (checked every 2 s), decides click-through (`update_hit_test`) and sends the target app category (`publish_category`) |
+| `runtime/widget.rs` | Widget window: puts it at its saved dock or position (checked every 2 s), decides click-through (`update_hit_test`), sends the target app category (`publish_category`), moves the widget while it is dragged and shows its context menu |
 | `runtime/updater.rs` | `UpdaterManager`: schedule, download, install, What's New state |
 | `runtime/autostart.rs` | Launch at startup |
 | `runtime/mic_permission.rs` | Allows the microphone for the app's own origin in WebView2 |
 
 ### 4.3 IPC contract
 
-**Commands** (33, registered in `lib.rs`):
+**Commands** (36, registered in `lib.rs`):
 
 | File in `commands/` | Commands |
 |---|---|
@@ -190,7 +190,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `app_profiles.rs` | `list_app_profiles`, `upsert_app_profile`, `delete_app_profile` |
 | `updater.rs` | `get_update_status`, `check_for_updates`, `download_update`, `install_update`, `get_whats_new`, `ack_whats_new` |
 | `local_models.rs` | `list_local_models`, `download_local_model`, `cancel_local_model_download`, `delete_local_model`, `unload_local_model`, `get_local_runtime_info` |
-| `window.rs` | `open_main_window` |
+| `window.rs` | `open_main_window`, `widget_drag_start`, `widget_drag_end`, `widget_show_menu` (the last three accept only the `widget` window) |
 
 **Events** (backend to frontend):
 
@@ -203,6 +203,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `provider:changed` | all | Base URL or API key changed |
 | `widget:changed` | all | Widget settings or a hotkey changed; listeners call `get_settings` |
 | `widget:app-category` | `widget` | Kind of target app (`email`, `chat`, `code`, `docs`, `general`), sent only on change. Never the process name or window title |
+| `widget:snap` | `widget` | `true` while a dragged widget is close enough to snap to a dock |
 | `local-model:progress` | all | Download progress |
 | `updater:status` | all | Updater state |
 
@@ -271,6 +272,10 @@ Escape is registered only while a run is active. It sends `hotkey:cancel-recordi
 The `widget` object in `config.json` holds the dock, a position ratio and a monitor name, never pixels. A partial `widget` patch is merged and rejected as a whole if any value is invalid. An invalid `widget` on disk resets only itself. `runtime/widget.rs` computes the position from the target monitor's work area and scale; a missing monitor falls back to the primary one without changing the saved name.
 
 The widget window is 380×104 and `focusable: false`, so clicking it does not take focus from the app being typed into. It is always shown; auto-hide only hides it in CSS, so `update_hit_test` makes it click-through while it is idle. With `display: always` it takes clicks, including on the clear area around the pill. A 500 ms loop updates the app badge while the widget is always visible and idle. Theme `auto` follows Windows through `prefers-color-scheme`.
+
+Dragging (handle or pill, unless locked) runs in Rust, because a native window drag would take the focus. `widget_drag_start` starts one task that moves the window with the cursor every 16 ms and owns the drag until it ends; `widget_drag_end` only tells it the button is up. It then saves once: the dock within 36 logical px when snap is on, otherwise `custom` with a ratio, plus the current monitor. `place` does nothing during a drag. Travel under 4 px, a lost cursor or no release within 30 s saves nothing.
+
+Right click opens a native menu (badges, lock, reset to bottom center) while no run is active, and the record hotkeys do nothing until it closes. Windows has to activate the widget to show the menu, so the previous foreground window is captured first and restored afterwards. Drag and menu save through `apply_settings`, the same path as `set_settings`.
 
 ### 5.5 Update
 

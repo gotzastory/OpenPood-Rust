@@ -79,6 +79,19 @@ export const openpood = {
     onEvent<null>("widget:changed", () => callback()),
   onWidgetAppCategory: (callback: (category: AppCategory) => void) =>
     onEvent<AppCategory>("widget:app-category", callback),
+  // Dragging and the context menu run in the backend, so the widget never takes focus.
+  widgetDragStart: (): void => {
+    void invoke("widget_drag_start");
+  },
+  widgetDragEnd: (): void => {
+    void invoke("widget_drag_end");
+  },
+  widgetShowMenu: (): void => {
+    void invoke("widget_show_menu");
+  },
+  /** True while a dragged widget is close enough to snap to a dock. */
+  onWidgetSnap: (callback: (near: boolean) => void) =>
+    onEvent<boolean>("widget:snap", callback),
   setRecordingState: (state: WidgetState): void => {
     void invoke("set_recording_state", { state });
   },
