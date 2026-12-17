@@ -277,6 +277,8 @@ Dragging (handle or pill, unless locked) runs in Rust, because a native window d
 
 Right click opens a native menu (badges, lock, reset to bottom center) while no run is active, and the record hotkeys do nothing until it closes. Windows has to activate the widget to show the menu, so the previous foreground window is captured first and restored afterwards. Drag and menu save through `apply_settings`, the same path as `set_settings`.
 
+The widget card on the Settings page saves each control at once, sending only that field, and reloads on `widget:changed`. It is kept out of the page's form, whose save button would write an old position back.
+
 ### 5.5 Update
 
 `UpdaterManager` checks after startup, every two hours, after wake from sleep, and on request. Download and install need a user action. Install is refused while a recording or transcription is active. After an update the dashboard opens and shows What's New once.
