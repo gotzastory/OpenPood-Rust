@@ -46,7 +46,10 @@ export const openpood = {
   onUpdateStatus: (callback: (status: UpdateStatus) => void) =>
     onEvent<UpdateStatus>("updater:status", callback),
   getSettings: (): Promise<AppSettings> => invoke("get_settings"),
-  setSettings: (partial: Partial<AppSettings>): Promise<AppSettings> =>
+  /** `widget` may hold just the fields that change. */
+  setSettings: (
+    partial: Partial<Omit<AppSettings, "widget">> & { widget?: Partial<AppSettings["widget"]> },
+  ): Promise<AppSettings> =>
     invoke("set_settings", { partial }),
   fetchOpenRouterModels: (): Promise<OpenRouterCatalog> =>
     invoke("fetch_openrouter_models"),
