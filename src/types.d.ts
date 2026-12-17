@@ -48,6 +48,30 @@ export interface LocalRuntimeInfo {
   fallbackReason?: string;
 }
 
+export type WidgetDock =
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right"
+  | "custom";
+
+export interface WidgetSettings {
+  display: "auto-hide" | "always";
+  dock: WidgetDock;
+  /** 0–1 share of the free space; used when dock is "custom". */
+  x: number;
+  y: number;
+  /** Monitor device name; "" is the primary monitor. */
+  monitor: string;
+  snap: boolean;
+  locked: boolean;
+  showModeBadge: boolean;
+  showAppBadge: boolean;
+  theme: "auto" | "light" | "dark";
+}
+
 export interface AppSettings {
   apiKey: string;
   /** Always true on reads: the main process redacts apiKey to '' and reports
@@ -78,6 +102,7 @@ export interface AppSettings {
   localComputeDevice?: ComputeDevice;
   localIdleUnloadSec?: number;
   cloudApiEnabled?: boolean;
+  widget?: WidgetSettings;
 }
 
 export type RecordingMode = "dictate" | "dictate-raw" | "translate";

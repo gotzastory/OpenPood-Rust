@@ -170,7 +170,8 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 |---|---|
 | `runtime/mod.rs` | Limits and timeouts, `ALLOWED_ROUTES`, `validate_api_base_url` |
 | `runtime/hotkeys.rs` | Global shortcuts, Escape to cancel, target window capture |
-| `runtime/window.rs` | Creates or focuses `main`, places the widget |
+| `runtime/window.rs` | Creates or focuses `main` |
+| `runtime/widget.rs` | Widget geometry: puts the window at its saved dock or position, and checks it every 2 s |
 | `runtime/updater.rs` | `UpdaterManager`: schedule, download, install, What's New state |
 | `runtime/autostart.rs` | Launch at startup |
 | `runtime/mic_permission.rs` | Allows the microphone for the app's own origin in WebView2 |
@@ -200,6 +201,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `nav:goto` | `main` | Open a route |
 | `history:updated` | all | Reload history |
 | `provider:changed` | all | Base URL or API key changed |
+| `widget:changed` | all | Widget settings or a hotkey changed; listeners call `get_settings` |
 | `local-model:progress` | all | Download progress |
 | `updater:status` | all | Updater state |
 
@@ -210,7 +212,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 1. `main.rs` calls `run()` in `lib.rs`, which registers plugins, including single instance. A second launch focuses the running app.
 2. Setup loads `AppState`. A corrupt settings, dictionary or app-profile file is backed up and the user is told.
 3. Setup starts the updater schedule and a 30-second loop that unloads idle local models.
-4. Setup builds the tray, applies autostart, registers hotkeys, places the widget and allows the microphone.
+4. Setup builds the tray, applies autostart, registers hotkeys, places the widget, starts the widget position check and allows the microphone.
 5. If onboarding is not complete, the `main` window opens on `/onboarding`.
 
 ### 5.2 One dictation run
@@ -264,6 +266,8 @@ Escape is registered only while a run is active. It sends `hotkey:cancel-recordi
 ### 5.4 Settings change
 
 `set_settings` validates and saves the change, and registers the hotkeys again when they changed. If registration fails, it restores the old hotkeys. `get_settings` never returns the API key; it returns `hasApiKey`.
+
+The `widget` object in `config.json` holds the dock, a position ratio and a monitor name, never pixels. A partial `widget` patch is merged and rejected as a whole if any value is invalid. An invalid `widget` on disk resets only itself. `runtime/widget.rs` computes the position from the target monitor's work area and scale; a missing monitor falls back to the primary one without changing the saved name.
 
 ### 5.5 Update
 

@@ -148,6 +148,10 @@ impl AppState {
         let _ = self.app_handle.emit("provider:changed", ());
     }
 
+    pub fn emit_widget_changed(&self) {
+        let _ = self.app_handle.emit("widget:changed", ());
+    }
+
     pub fn emit_local_model_progress(&self, progress: &LocalModelProgress) {
         let _ = self.app_handle.emit("local-model:progress", progress);
     }
