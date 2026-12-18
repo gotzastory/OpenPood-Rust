@@ -23,8 +23,10 @@ Open a second card only when the first card names it under "If you change this".
 | A setting, its default, saving, the Settings page | [app-settings](objects/app-settings.md) |
 | Busy, recording state, cancel flags, widget colour state | [run-state](objects/run-state.md) |
 | Hotkey to pasted text: order of steps, cancel, history | [dictation-run](processes/dictation-run.md) |
+| Pasting into the other app, clipboard save and restore, focus | [safe-paste](processes/safe-paste.md) |
+| Something with no card: history, hotkeys, widget, local models, IPC command, provider | [effects](effects.md) |
 
-No card fits? Use "Where to start" in [ARCHITECTURE.md](../ARCHITECTURE.md#11-development--testing).
+No card fits? Check [effects](effects.md), then use [Where to start](../ARCHITECTURE.md#L428) in ARCHITECTURE.md.
 
 ## Names that collide
 
