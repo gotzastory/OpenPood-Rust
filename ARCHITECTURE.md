@@ -28,6 +28,8 @@ OpenPood-Rust/
 ├── ARCHITECTURE.md             # This file
 ├── AGENTS.md                   # Working rules for AI agents
 ├── DESIGN.md                   # Visual design system
+├── map/                        # System map: short cards on what a change touches (start at map/CONTEXT.md)
+├── _tools/                     # links.py: checks that map links and cited lines still resolve
 ├── README.md
 ├── architechture/adr/          # Architecture Decision Records (folder name is spelled this way)
 ├── .agents/skills/             # Canonical agent skills, incl. verify-openpood, verify-cancel-paste

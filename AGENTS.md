@@ -1,6 +1,6 @@
 # OpenPood
 
-Windows voice dictation: hold a hotkey, speak, text pastes at the cursor. Tauri 2 + React port of the Electron OpenPood app. **Windows 10/11 only** for this MVP.
+Windows voice dictation: press a hotkey, speak, press again, text pastes at the cursor. Tauri 2 + React port of the Electron OpenPood app. **Windows 10/11 only** for this MVP.
 
 ## Product boundary
 
@@ -8,23 +8,14 @@ In scope: dictate/translate hotkeys, floating widget, dashboard (Home, History, 
 
 Out of scope until asked: OpenPud data migration.
 
-## Layout
+## Where to go
 
-| Path | Role |
-|------|------|
-| `ARCHITECTURE.md` | System architecture map ([architecture.md](https://architecture.md/) template) |
-| `architechture/adr/NNNN-*.md` | ADRs — why a structural choice was made; add one when that choice changes |
-| `src/` | React 19 + TypeScript + Vite + Tailwind v4 + DaisyUI |
-| `src/lib/openpood.ts` | Sole frontend IPC façade — add/change invokes here first |
-| `src/types.d.ts` | Shared TS types mirrored by Rust serde shapes |
-| `src-tauri/src/commands/` | `#[tauri::command]` handlers |
-| `src-tauri/src/pipeline/` | STT → fillers → polish/translate → paste |
-| `src-tauri/src/runtime/` | Hotkeys, windows, autostart |
-| `src-tauri/src/storage/` | Settings, history, dictionary persistence |
-| `src-tauri/src/windows_host/` | Win32 paste (direct calls, ADR 0006) |
-| `src-tauri/src/crypto.rs` | DPAPI encrypt/decrypt for API keys |
-| `src-tauri/capabilities/default.json` | Capability ACL — new plugin APIs need a permission here |
-| `.agents/skills/` | Canonical Tauri (+ OpenSpec) skills for this repo |
+| You want to | Open |
+|---|---|
+| Change code and see what it hits | `map/CONTEXT.md`, then one card |
+| Find a file, command or event | `ARCHITECTURE.md`, the named section only |
+| Know why a structural choice was made | `architechture/adr/` |
+| Follow a procedure | One skill in `.agents/skills/` |
 
 ## Commands
 
@@ -42,7 +33,7 @@ Prefer MSVC Rust on Windows (`rustup default stable-x86_64-pc-windows-msvc`). Do
 - **IPC**: Frontend talks only through `openpood`. New command → Rust handler + register in `lib.rs` + `openpood` method + types in `types.d.ts` when the shape is shared.
 - **Settings**: `get_settings` redacts `apiKey` to `''` and sets `hasApiKey`. Never persist or log plaintext keys; use `crypto` helpers. `hasApiKey` is read-only from the UI.
 - **Secrets**: Treat API keys, history text, and clipboard contents as sensitive. No secrets in commits, logs, notifications, or error strings sent to the UI beyond generic failure copy.
-- **Windows**: Two labels — `widget` (always-on-top overlay) and `main` (dashboard, opened on demand). Capability windows list must stay in sync.
+- **Windows**: Two labels — `widget` (always-on-top overlay) and `main` (dashboard, opened on demand). Capability windows list must stay in sync. A new plugin API needs a permission in `src-tauri/capabilities/default.json`.
 - **Providers**: ElevenLabs is STT-only; LLM polish/translate paths must reject it (see `pipeline/llm.rs`).
 - **Diff discipline**: Smallest change that finishes the request. Reuse existing modules; no new dependencies for a few lines. Match surrounding naming (snake_case Rust / camelCase TS serde).
 - **Language**: User-facing strings may be Thai; code identifiers and agent docs stay English.
@@ -62,3 +53,4 @@ Prefer **`.agents/skills/`** (not `.claude/skills/`) as the skill root for this 
 - Typecheck/build path for the touched side still works (`npm run typecheck` and/or `cargo check` in `src-tauri`).
 - IPC pairs stay aligned (`openpood` ↔ commands ↔ capabilities).
 - No plaintext API key left in settings JSON, logs, or UI payloads.
+- If you moved or renamed a line the map cites, update the card and run `python -I _tools/links.py`.
