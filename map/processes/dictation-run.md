@@ -15,7 +15,7 @@ Recording runs in the widget (browser audio), everything after that runs in Rust
 3. Audio crosses IPC: [`runTranscription`](../../src/lib/openpood.ts#L60) calls [`run_transcription`](../../src-tauri/src/commands/transcription.rs#L18), which takes the run slot with [`begin`](../../src-tauri/src/commands/transcription.rs#L43).
 4. Speech to text, then cleanup: [`run_transcription`](../../src-tauri/src/pipeline/mod.rs#L53) picks local or cloud, then [`run_post_stt`](../../src-tauri/src/pipeline/mod.rs#L172) strips fillers and polishes or translates. [`decide_post_process`](../../src-tauri/src/pipeline/mod.rs#L293) picks which.
 5. History is saved first: [`history.add`](../../src-tauri/src/pipeline/mod.rs#L129).
-6. Paste: [`paste_at_cursor`](../../src-tauri/src/pipeline/mod.rs#L145) calls [`paste_at_cursor`](../../src-tauri/src/windows_host/paste.rs#L33).
+6. Paste ([safe-paste](safe-paste.md)): [`paste_at_cursor`](../../src-tauri/src/pipeline/mod.rs#L145) calls [`paste_at_cursor`](../../src-tauri/src/windows_host/paste.rs#L33).
 7. Slot released: [`end`](../../src-tauri/src/commands/transcription.rs#L53).
 
 ## Cancel
@@ -35,7 +35,7 @@ Hits:
 
 - run-state: a new step that blocks other work must show as busy
 - History: the order of save and paste, and the delete on cancel
-- Paste: ARCHITECTURE.md 6.4. There is no card for it yet.
+- [safe-paste](safe-paste.md): the paste result and its reason strings
 
 Does not hit: saving settings, downloading models, the updater screen.
 

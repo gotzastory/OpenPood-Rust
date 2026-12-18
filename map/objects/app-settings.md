@@ -31,7 +31,7 @@ Hits:
 - [`sample_settings`](../../src-tauri/src/pipeline/mod.rs#L355): a test builds `AppSettings` field by field, so a new field stops it compiling
 - [`renderer_and_disk_json_keep_every_key_in_order_without_the_api_key`](../../src-tauri/src/storage/settings.rs#L808): fails when the key list changes
 
-The Settings page `save` also lists every field by hand in its payload. Add the new field there too.
+The Settings page [`save`](../../src/pages/settings.tsx#L338) also lists every field by hand in its [`setSettings`](../../src/pages/settings.tsx#L343) payload. Add the new field there too.
 
 Does not hit: dictionary, app profiles, history.
 
