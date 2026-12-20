@@ -18,7 +18,7 @@ jobs:
     runs-on: macos-latest
     env:
       CARGO_TERM_COLOR: always
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      MACOSX_DEPLOYMENT_TARGET: "13.4"
     steps:
       - uses: actions/checkout@v4
 
@@ -44,12 +44,19 @@ jobs:
         run: cargo test --locked --no-default-features
         working-directory: src-tauri
 
+      - name: Configure clang_rt.osx linker flag for ort-sys CoreML
+        run: |
+          RT_DIR=$(xcrun clang --print-runtime-dir)
+          echo "RT_DIR=$RT_DIR"
+          ls -lh "$RT_DIR"/libclang_rt.osx.a
+          echo "RUSTFLAGS=-C link-arg=-L$RT_DIR -C link-arg=-lclang_rt.osx" >> "$GITHUB_ENV"
+
       - name: Build macOS bundles (app, dmg) ad-hoc unsigned
         run: |
           npx tauri build \
             --bundles app,dmg \
             --no-sign \
-            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-","minimumSystemVersion":"11.0"}}}' \
+            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-","minimumSystemVersion":"13.4"}}}' \
             -- --no-default-features
 
       - name: Inspect and archive .app bundle
