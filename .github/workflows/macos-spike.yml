@@ -18,6 +18,7 @@ jobs:
     runs-on: macos-latest
     env:
       CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
 
@@ -48,7 +49,7 @@ jobs:
           npx tauri build \
             --bundles app,dmg \
             --no-sign \
-            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}' \
+            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-","minimumSystemVersion":"11.0"}}}' \
             -- --no-default-features
 
       - name: Inspect and archive .app bundle
