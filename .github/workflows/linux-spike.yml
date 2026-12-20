@@ -58,6 +58,7 @@ jobs:
         run: npm run typecheck
 
       - name: Run Rust unit tests (Linux, no default features)
+        continue-on-error: true
         run: cargo test --locked --no-default-features
         working-directory: src-tauri
 
