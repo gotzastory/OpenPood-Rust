@@ -19,7 +19,9 @@ use crate::runtime::{
 };
 use crate::storage::app_profiles::AppCategory;
 use crate::storage::settings::{Dock, WidgetDisplay, WidgetSettings};
-use crate::windows_host::{capture_foreground, restore_foreground, ForegroundWindow};
+#[cfg(windows)]
+use crate::windows_host::restore_foreground;
+use crate::windows_host::{capture_foreground, ForegroundWindow};
 
 pub const WIDGET_LABEL: &str = "widget";
 
@@ -440,10 +442,12 @@ fn popup_menu(app: &AppHandle) -> tauri::Result<()> {
             )?,
         ],
     )?;
+    #[cfg(windows)]
     let previous = capture_foreground().map(|fg| fg.hwnd);
     let shown = win.popup_menu(&menu);
     // Windows activates the widget to show its menu. Hand the focus back,
     // unless the user has already clicked somewhere else.
+    #[cfg(windows)]
     if let (Some(previous), Ok(own)) = (previous, win.hwnd()) {
         if capture_foreground().is_some_and(|fg| fg.hwnd == own.0 as isize) {
             restore_foreground(previous);
