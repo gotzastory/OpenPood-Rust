@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build-macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       CARGO_TERM_COLOR: always
     steps:
