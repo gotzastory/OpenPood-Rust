@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - spike/linux-build
+      - spike/macos-build
   workflow_dispatch:
 
 permissions:
