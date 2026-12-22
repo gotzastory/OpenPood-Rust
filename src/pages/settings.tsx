@@ -10,6 +10,8 @@ import type {
   ComputeDevice,
   OpenRouterCatalog,
   SttEngine,
+  WidgetDock,
+  WidgetSettings,
 } from "../types";
 import { ELEVENLABS_STT_ONLY_MESSAGE, isElevenLabsProvider } from "../lib/elevenlabs";
 import {
@@ -103,6 +105,15 @@ const SHORTCUTS: { key: ShortcutKey; name: string; hint?: string; optional?: boo
   { key: "translateHotkey", name: "Translate" },
 ];
 
+const WIDGET_DOCKS: { dock: Exclude<WidgetDock, "custom">; name: string }[] = [
+  { dock: "top-left", name: "บนซ้าย" },
+  { dock: "top-center", name: "บนกลาง" },
+  { dock: "top-right", name: "บนขวา" },
+  { dock: "bottom-left", name: "ล่างซ้าย" },
+  { dock: "bottom-center", name: "ล่างกลาง" },
+  { dock: "bottom-right", name: "ล่างขวา" },
+];
+
 function initialForm(settings: AppSettings): SettingsForm {
   return {
     apiKey: "",
@@ -141,6 +152,9 @@ export function SettingsPage() {
   // Hotkeys save on their own from the modal (like Home), outside the form's save bar.
   const [hotkeys, setHotkeys] = useState<Pick<AppSettings, ShortcutKey> | null>(null);
   const [editingShortcut, setEditingShortcut] = useState<(typeof SHORTCUTS)[number] | null>(null);
+  // The widget also saves on its own: it can be dragged while this page is open,
+  // so it stays out of the form, which would write an old position back.
+  const [widget, setWidget] = useState<WidgetSettings | null>(null);
   const [message, setMessage] = useState<{
     text: string;
     kind: "idle" | "success" | "error";
@@ -167,6 +181,7 @@ export function SettingsPage() {
           rawDictateHotkey: settings.rawDictateHotkey,
           translateHotkey: settings.translateHotkey,
         });
+        setWidget(settings.widget ?? null);
         setProvider(detectProvider(settings.apiBaseUrl));
       })
       .catch((error: unknown) => {
@@ -178,6 +193,18 @@ export function SettingsPage() {
       active = false;
     };
   }, []);
+
+  // Dragging the widget or using its menu changes these behind this page's back.
+  useEffect(
+    () =>
+      window.openpood.onWidgetChanged(() => {
+        void window.openpood
+          .getSettings()
+          .then((settings) => setWidget(settings.widget ?? null))
+          .catch((error: unknown) => console.error(error));
+      }),
+    [],
+  );
 
   const refreshOpenRouterModels = async (silent = false) => {
     if (typeof window.openpood?.fetchOpenRouterModels !== "function") return;
@@ -295,6 +322,18 @@ export function SettingsPage() {
     });
     setMessage({ text: "บันทึกคีย์ลัดแล้ว", kind: "success" });
     hideMessageLater();
+  };
+
+  // Only the changed widget field is sent; the backend merges it.
+  const saveWidget = async (patch: Partial<WidgetSettings>) => {
+    try {
+      const next = await window.openpood.setSettings({ widget: patch });
+      setWidget(next.widget ?? null);
+    } catch (error: unknown) {
+      console.error(error);
+      setMessage({ text: ipcErrorText(error, SAVE_ERROR_FALLBACK), kind: "error" });
+      window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
+    }
   };
 
   const save = async () => {
@@ -728,6 +767,7 @@ export function SettingsPage() {
             ))}
           </ul>
         </section>
+        {widget && <WidgetCard widget={widget} onChange={(patch) => void saveWidget(patch)} />}
         </div>
 
         <div className="settings-columns-side">
@@ -955,6 +995,96 @@ export function isSettingsDirty(form: SettingsForm | null, saved: SettingsForm |
 }
 
 const SAVE_ERROR_FALLBACK = "บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง";
+
+export function WidgetCard({
+  widget,
+  onChange,
+}: {
+  widget: WidgetSettings;
+  onChange: (patch: Partial<WidgetSettings>) => void;
+}) {
+  return (
+    <fieldset className="fieldset rounded-2xl border border-base-300 bg-base-100 p-5" aria-labelledby="widget-title" aria-describedby="widget-subtitle">
+      <legend id="widget-title" className="fieldset-legend text-base font-semibold">วิดเจ็ตลอย (Floating Widget)</legend>
+      <p id="widget-subtitle" className="settings-card-subtitle">
+        มีผลทันที ไม่ต้องกดบันทึกการตั้งค่า
+      </p>
+      <label className={FIELD_LABEL} htmlFor="settings-widget-display">รูปแบบการแสดงผล</label>
+      <select
+        id="settings-widget-display"
+        className={FIELD_SELECT}
+        value={widget.display}
+        onChange={(event) => onChange({ display: event.target.value as WidgetSettings["display"] })}
+      >
+        <option value="auto-hide">ซ่อนอัตโนมัติเมื่อไม่ใช้งาน</option>
+        <option value="always">แสดงตลอดเวลา (Docked)</option>
+      </select>
+      <span id="settings-widget-dock" className={`${FIELD_LABEL} mt-2`}>ตำแหน่งวิดเจ็ตบนหน้าจอ</span>
+      {/* Laid out like the screen: top row and bottom row. */}
+      <div role="group" aria-labelledby="settings-widget-dock" className="grid grid-cols-3 gap-x-2 gap-y-6 rounded-xl border border-base-300 bg-base-200 p-2">
+        {WIDGET_DOCKS.map(({ dock, name }) => (
+          <button
+            key={dock}
+            type="button"
+            className={`btn btn-sm ${widget.dock === dock ? "btn-primary" : "border-base-300 bg-base-100 text-secondary"}`}
+            aria-label={name}
+            aria-pressed={widget.dock === dock}
+            title={name}
+            onClick={() => onChange({ dock })}
+          >
+            <span className="h-1.5 w-8 rounded-full bg-current" aria-hidden="true" />
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span role="status" className="text-xs text-secondary">
+          {widget.dock === "custom" ? "ตำแหน่งกำหนดเอง (จากการลากวาง)" : ""}
+        </span>
+        <button
+          type="button"
+          className="btn btn-ghost btn-xs gap-1 text-xs"
+          onClick={() => onChange({ dock: "bottom-center", monitor: "" })}
+        >
+          <Icon svg={icons.refresh} />
+          <span>รีเซ็ตค่าเริ่มต้น</span>
+        </button>
+      </div>
+      <Toggle
+        label="Magnetic Snap"
+        hint="ดูดเข้าจุดยึด 6 จุดอัตโนมัติ"
+        checked={widget.snap}
+        onChange={(snap) => onChange({ snap })}
+      />
+      <Toggle
+        label="ล็อกตำแหน่งวิดเจ็ต"
+        hint="ป้องกันการเผลอลากย้าย"
+        checked={widget.locked}
+        onChange={(locked) => onChange({ locked })}
+      />
+      <Toggle
+        label="แสดงป้ายโหมด"
+        checked={widget.showModeBadge}
+        onChange={(showModeBadge) => onChange({ showModeBadge })}
+      />
+      <Toggle
+        label="แสดงป้ายโปรไฟล์แอป"
+        checked={widget.showAppBadge}
+        onChange={(showAppBadge) => onChange({ showAppBadge })}
+      />
+      <label className={`${FIELD_LABEL} mt-2`} htmlFor="settings-widget-theme">ธีมของวิดเจ็ต</label>
+      <select
+        id="settings-widget-theme"
+        className={FIELD_SELECT}
+        value={widget.theme}
+        onChange={(event) => onChange({ theme: event.target.value as WidgetSettings["theme"] })}
+      >
+        <option value="auto">ตามระบบ (Auto)</option>
+        <option value="light">สว่าง (Light)</option>
+        <option value="dark">มืด (Dark)</option>
+      </select>
+    </fieldset>
+  );
+}
 
 function Toggle({
   label,

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { WidgetSettings } from "../types";
 import {
   OPENROUTER_CHAT_MODELS,
   OPENROUTER_MODELS,
@@ -9,6 +12,7 @@ import {
 import {
   isSettingsDirty,
   shouldShowApiBaseUrl,
+  WidgetCard,
   type SettingsForm,
 } from "./settings";
 
@@ -107,6 +111,80 @@ describe("OpenRouter model catalogs", () => {
     expect(merged).toEqual([
       { id: "microsoft/mai-transcribe-2.5", name: "Preset Label" },
       { id: "cohere/transcribe-2", name: "Cohere Live" },
+    ]);
+  });
+});
+
+describe("WidgetCard", () => {
+  const widget: WidgetSettings = {
+    display: "auto-hide",
+    dock: "bottom-center",
+    x: 0.5,
+    y: 1,
+    monitor: "",
+    snap: true,
+    locked: false,
+    showModeBadge: true,
+    showAppBadge: true,
+    theme: "auto",
+  };
+
+  type Element = ReactElement<Record<string, any>>;
+  function elements(node: ReactNode, out: Element[] = []): Element[] {
+    if (Array.isArray(node)) {
+      for (const child of node) elements(child, out);
+    } else if (isValidElement(node)) {
+      const el = node as Element;
+      out.push(el);
+      elements(el.props.children, out);
+    }
+    return out;
+  }
+
+  const render = (patch: Partial<WidgetSettings> = {}) =>
+    renderToStaticMarkup(
+      createElement(WidgetCard, { widget: { ...widget, ...patch }, onChange: () => {} }),
+    );
+
+  it("marks the saved dock, and says when the position is custom", () => {
+    const html = render({ dock: "top-right" });
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toContain('aria-label="บนขวา" aria-pressed="true"');
+    expect(html).not.toContain("ตำแหน่งกำหนดเอง");
+
+    const custom = render({ dock: "custom" });
+    expect(custom).not.toContain('aria-pressed="true"');
+    expect(custom).toContain("ตำแหน่งกำหนดเอง");
+  });
+
+  it("sends only the field each control changes", () => {
+    const onChange = vi.fn();
+    const all = elements(WidgetCard({ widget, onChange }));
+    const byId = (id: string) => all.find((el) => el.props.id === id)!;
+    const byLabel = (label: string) => all.find((el) => el.props.label === label)!;
+    const dock = all.find((el) => el.props["aria-label"] === "บนซ้าย")!;
+    const reset = all.find(
+      (el) => el.type === "button" && String(el.props.className).includes("btn-ghost"),
+    )!;
+
+    byId("settings-widget-display").props.onChange({ target: { value: "always" } });
+    dock.props.onClick();
+    reset.props.onClick();
+    byLabel("Magnetic Snap").props.onChange(false);
+    byLabel("ล็อกตำแหน่งวิดเจ็ต").props.onChange(true);
+    byLabel("แสดงป้ายโหมด").props.onChange(false);
+    byLabel("แสดงป้ายโปรไฟล์แอป").props.onChange(false);
+    byId("settings-widget-theme").props.onChange({ target: { value: "dark" } });
+
+    expect(onChange.mock.calls.map(([patch]) => patch)).toEqual([
+      { display: "always" },
+      { dock: "top-left" },
+      { dock: "bottom-center", monitor: "" },
+      { snap: false },
+      { locked: true },
+      { showModeBadge: false },
+      { showAppBadge: false },
+      { theme: "dark" },
     ]);
   });
 });

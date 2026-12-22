@@ -16,14 +16,15 @@
         "label": "widget",
         "title": "OpenPood Widget",
         "url": "index.html",
-        "width": 320,
-        "height": 90,
+        "width": 380,
+        "height": 104,
         "resizable": false,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "focus": false,
+        "focusable": false,
         "visible": true,
         "shadow": false
       }

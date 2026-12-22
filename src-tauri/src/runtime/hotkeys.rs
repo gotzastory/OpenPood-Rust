@@ -6,6 +6,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 use crate::app_state::{AppState, WidgetState};
 use crate::runtime::tauri_accelerator;
+use crate::runtime::widget::{publish_category, Source};
 use crate::windows_host::capture_foreground;
 
 pub struct HotkeyRegistry {
@@ -114,6 +115,7 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
             WidgetState::Starting | WidgetState::Processing
         )
         || state.runs.is_busy()
+        || state.widget.is_menu_open()
     {
         return;
     }
@@ -124,7 +126,9 @@ fn handle_mode_hotkey(app: AppHandle, mode: String) {
     if starting {
         // Capture FG before the widget/recording UI can race the target app.
         // Always overwrite: a missed capture must not reuse the previous run's window.
-        *state.pending_foreground.lock() = capture_foreground();
+        let target = capture_foreground();
+        publish_category(&app, target.as_ref(), Source::Run);
+        *state.pending_foreground.lock() = target;
         let _ = set_escape_cancel(&app, true);
     }
 

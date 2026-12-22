@@ -1,15 +1,25 @@
 import { encodeWav16kMono, isSilentRecording, MicRecorder, type RecorderState } from "./recorder";
-import type { RecordingMode } from "../types";
+import type { AppCategory, AppSettings, RecordingMode } from "../types";
+import { icons } from "../lib/icons";
+import { keycapLabel } from "../lib/hotkey";
 import { RUNTIME } from '../lib/runtimeConfig';
 
 const BAR_COUNT = 24;
 // How long the "ไม่ได้ยินเสียง" hint stays up before the pill hides again.
 const SKIPPED_HINT_MS = 900;
 
-const MODE_LABEL: Record<RecordingMode, string> = {
+const MODE_BADGE: Record<RecordingMode, string> = {
   dictate: "Dictate",
-  "dictate-raw": "Dictate (ไม่เกลา AI)",
+  "dictate-raw": "Raw",
   translate: "Translate",
+};
+
+const APP_BADGE: Record<AppCategory, [icon: string, label: string]> = {
+  email: [icons.mail, "Email"],
+  chat: [icons.chat, "Chat"],
+  code: [icons.code, "Code"],
+  docs: [icons.doc, "Docs"],
+  general: [icons.globe, "General"],
 };
 
 function beep(freq: number) {
@@ -34,22 +44,30 @@ function beep(freq: number) {
 }
 
 export function mountWidget(root: HTMLElement) {
+  // Theme, visibility and caption side are data attributes styled in style.css.
   root.innerHTML = `
-    <div
-      id="pill-wrap"
-      data-state="idle"
-      class="group flex h-full flex-col items-center justify-end gap-2 pb-3.5 opacity-0 translate-y-1.5 pointer-events-none transition-[opacity,transform] duration-150 ease-out data-[state=starting]:opacity-100 data-[state=starting]:translate-y-0 data-[state=recording]:opacity-100 data-[state=recording]:translate-y-0 data-[state=processing]:opacity-100 data-[state=processing]:translate-y-0 data-[state=skipped]:opacity-100 data-[state=skipped]:translate-y-0"
-    >
-      <div id="mic-label" class="max-w-[300px] truncate whitespace-nowrap rounded-full border border-white/10 bg-brand-ink/90 px-2.5 py-1 text-xs text-brand-paper empty:hidden group-data-[state=skipped]:hidden"></div>
-      <div id="pill" class="flex h-11 items-center justify-center rounded-full border border-white/10 bg-brand-ink/95 px-[18px] text-brand-paper shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
-        <img src="./brand/openpood-symbol.png" alt="" width="20" height="20" class="mr-3 h-5 w-5 shrink-0" /><canvas id="wave" width="160" height="28" class="hidden group-data-[state=recording]:block"></canvas>
-        <div role="status" id="processing-content" class="hidden items-center gap-2 whitespace-nowrap text-xs group-data-[state=processing]:flex">
-          <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-white/25 border-t-white"></span>
-          <span>กำลังถอดข้อความ...</span>
+    <div id="pill-wrap" data-state="idle" data-display="auto-hide" data-theme="auto" data-flip="false" data-locked="false" data-snap="false" class="group">
+      <div id="mic-label" class="truncate empty:hidden"></div>
+      <div id="pill">
+        <span id="drag-handle" title="ลากเพื่อย้าย" aria-hidden="true"></span>
+        <img id="pill-logo" src="./brand/openpood-symbol.png" alt="" width="20" height="20" />
+        <div id="pill-center">
+          <div id="idle-content">
+            <span id="ready-dot"></span><span>พร้อมอัด</span><kbd id="idle-hotkey"></kbd>
+          </div>
+          <canvas id="wave" width="144" height="28" class="hidden group-data-[state=recording]:block"></canvas>
+          <div role="status" id="processing-content" class="hidden items-center gap-2 group-data-[state=processing]:flex">
+            <span class="spinner animate-spin"></span>
+            <span>กำลังถอดข้อความ...</span>
+          </div>
+          <div role="status" class="hidden group-data-[state=starting]:block">กำลังเปิดไมโครโฟน...</div>
+          <div role="status" id="skipped-content" class="hidden items-center gap-1.5 group-data-[state=skipped]:flex">
+            ${icons.warning}<span id="skipped-text">ไม่ได้ยินเสียง</span>
+          </div>
         </div>
-        <div role="status" class="hidden whitespace-nowrap text-xs group-data-[state=starting]:block">กำลังเปิดไมโครโฟน...</div>
-        <div id="skipped-content" class="hidden items-center whitespace-nowrap text-xs text-brand-paper/75 group-data-[state=skipped]:flex">
-          <span id="skipped-text">ไม่ได้ยินเสียง</span>
+        <div id="badges">
+          <span id="mode-badge" class="badge" data-mode="dictate">Dictate</span>
+          <span id="app-badge" class="badge"></span>
         </div>
       </div>
     </div>
@@ -58,14 +76,17 @@ export function mountWidget(root: HTMLElement) {
   const skippedText = document.getElementById("skipped-text")!;
   const pillWrap = document.getElementById("pill-wrap")!;
   const micLabel = document.getElementById("mic-label")!;
+  const pill = document.getElementById("pill")!;
+  const modeBadge = document.getElementById("mode-badge")!;
+  const appBadge = document.getElementById("app-badge")!;
+  const idleHotkey = document.getElementById("idle-hotkey")!;
   const canvas = document.getElementById("wave") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
 
   const recorder = new MicRecorder(() => {
     ++session;
     stopWave();
-    setState('idle');
-    window.openpood.reportRecordingError();
+    showMicError("ไมโครโฟนหยุดทำงาน");
   });
   let state: RecorderState = "idle";
   let rafId = 0;
@@ -80,9 +101,50 @@ export function mountWidget(root: HTMLElement) {
   let playSound = false;
   let sttEngine: 'cloud' | 'local' = 'cloud';
   const waveData = new Uint8Array(32);
+  let accent = "#f74c00";
+  let settingsRead = 0;
+  let locked = false;
+  let dragging = false;
+
+  function showMode(mode: RecordingMode) {
+    modeBadge.textContent = MODE_BADGE[mode];
+    modeBadge.dataset.mode = mode;
+  }
+
+  function showAppCategory(category: AppCategory) {
+    const [icon, label] = APP_BADGE[category] ?? APP_BADGE.general;
+    appBadge.innerHTML = `${icon}<span>${label}</span>`;
+  }
+
+  function applyWidgetSettings({ widget, hotkey }: AppSettings) {
+    idleHotkey.textContent = (hotkey ?? "").split("+").map(keycapLabel).join("+");
+    if (!widget) return;
+    pillWrap.dataset.display = widget.display;
+    pillWrap.dataset.theme = widget.theme;
+    pillWrap.dataset.locked = String(widget.locked);
+    locked = widget.locked;
+    // The caption goes below the pill when the widget sits in the top half.
+    pillWrap.dataset.flip = String(
+      widget.dock.startsWith("top") || (widget.dock === "custom" && widget.y < 0.5),
+    );
+    modeBadge.hidden = !widget.showModeBadge;
+    appBadge.hidden = !widget.showAppBadge;
+  }
+
+  async function refreshWidgetSettings() {
+    const read = ++settingsRead;
+    try {
+      const settings = await window.openpood.getSettings();
+      if (read === settingsRead) applyWidgetSettings(settings);
+    } catch {
+      // Keep what is on screen; the next change event reads again.
+    }
+  }
 
   function setState(next: RecorderState) {
     state = next;
+    // Idle always describes the main hotkey, which is plain dictation.
+    if (next === "idle") showMode("dictate");
     pillWrap.dataset.state = next;
     // Main grabs Escape during setup, recording, and processing.
     window.openpood.setRecordingState(next);
@@ -98,7 +160,7 @@ export function mountWidget(root: HTMLElement) {
     const barWidth = 3;
     const gap = 3;
     // Orange only while recording (the waveform is drawn only in that state).
-    ctx.fillStyle = "#f74c00";
+    ctx.fillStyle = accent;
     for (let i = 0; i < BAR_COUNT; i++) {
       const v = data[Math.floor((i / BAR_COUNT) * data.length)] / 255;
       const barH = Math.max(3, v * h);
@@ -138,11 +200,10 @@ export function mountWidget(root: HTMLElement) {
       if (currentSession !== session) return;
       analyser = started.analyser;
       recordStartedAt = Date.now();
-      micLabel.textContent =
-        pendingMode === "dictate"
-          ? `Dictate · ${started.deviceLabel}`
-          : `${MODE_LABEL[pendingMode]} · ${started.deviceLabel}`;
+      micLabel.textContent = started.deviceLabel;
       setState("recording");
+      // The theme decides the orange; read it once per recording.
+      accent = window.getComputedStyle?.(pillWrap).getPropertyValue("--w-accent").trim() || accent;
       drawLiveBars();
       if (playSound) beep(880);
       if (settings.maxDurationSec > 0) {
@@ -151,13 +212,21 @@ export function mountWidget(root: HTMLElement) {
           Math.min(settings.maxDurationSec, RUNTIME.maxRecordingSec) * 1000,
         );
       }
-    } catch {
+    } catch (err) {
       if (currentSession !== session) return;
       recorder.cancel();
       stopWave();
-      setState("idle");
-      window.openpood.reportRecordingError();
+      showMicError(
+        err && typeof err === 'object' && 'name' in err && err.name === 'NotFoundError'
+          ? "ไม่พบไมโครโฟน"
+          : "เปิดไมโครโฟนไม่สำเร็จ",
+      );
     }
+  }
+
+  function showMicError(message: string) {
+    showSkippedHint(message, 2000);
+    window.openpood.reportRecordingError();
   }
 
   function stopWave() {
@@ -241,14 +310,43 @@ export function mountWidget(root: HTMLElement) {
   function toggleFromHotkey(mode: RecordingMode) {
     if (state === "idle" || state === "skipped") {
       pendingMode = mode;
+      showMode(mode);
       beginRecording();
     } else if (state === "recording") {
       finishRecording();
     }
   }
 
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    window.openpood.widgetDragEnd();
+  }
+
+  pill.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || locked || dragging) return;
+    dragging = true;
+    pill.setPointerCapture(event.pointerId);
+    window.openpood.widgetDragStart();
+  });
+  pill.addEventListener('pointerup', endDrag);
+  pill.addEventListener('pointercancel', endDrag);
+  pill.addEventListener('lostpointercapture', endDrag);
+  // A release that happened outside the webview still shows up here.
+  pill.addEventListener('pointermove', (event) => {
+    if (event.buttons === 0) endDrag();
+  });
+  // No browser menu anywhere in the window; the pill opens the native one.
+  window.addEventListener('contextmenu', (event) => event.preventDefault());
+  pill.addEventListener('contextmenu', () => window.openpood.widgetShowMenu());
+
   const unsubscribeToggle = window.openpood.onToggleRecording(toggleFromHotkey);
   const unsubscribeCancel = window.openpood.onCancelRecording(cancelRecording);
+  const unsubscribeChanged = window.openpood.onWidgetChanged(() => void refreshWidgetSettings());
+  const unsubscribeCategory = window.openpood.onWidgetAppCategory(showAppCategory);
+  const unsubscribeSnap = window.openpood.onWidgetSnap((near) => {
+    pillWrap.dataset.snap = String(near);
+  });
   window.addEventListener('beforeunload', () => {
     ++session;
     stopWave();
@@ -256,6 +354,11 @@ export function mountWidget(root: HTMLElement) {
     recorder.cancel();
     unsubscribeToggle();
     unsubscribeCancel();
+    unsubscribeChanged();
+    unsubscribeCategory();
+    unsubscribeSnap();
   }, { once: true });
+  showAppCategory("general");
   setState('idle');
+  void refreshWidgetSettings();
 }

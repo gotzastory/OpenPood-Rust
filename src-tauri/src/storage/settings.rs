@@ -37,6 +37,103 @@ pub fn sanitize_polish_custom_rules(raw: &str) -> String {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WidgetDisplay {
+    #[default]
+    AutoHide,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Dock {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomCenter,
+    BottomRight,
+    Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WidgetTheme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+/// The `widget` object in config.json.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WidgetSettings {
+    pub display: WidgetDisplay,
+    pub dock: Dock,
+    /// Share of the free space (work area minus window), used by `Dock::Custom`.
+    pub x: f64,
+    pub y: f64,
+    /// Monitor device name; "" means the primary monitor.
+    pub monitor: String,
+    pub snap: bool,
+    pub locked: bool,
+    pub show_mode_badge: bool,
+    pub show_app_badge: bool,
+    pub theme: WidgetTheme,
+}
+
+impl Default for WidgetSettings {
+    fn default() -> Self {
+        Self {
+            display: WidgetDisplay::AutoHide,
+            dock: Dock::BottomCenter,
+            x: 0.5,
+            y: 1.0,
+            monitor: String::new(),
+            snap: true,
+            locked: false,
+            show_mode_badge: true,
+            show_app_badge: true,
+            theme: WidgetTheme::Auto,
+        }
+    }
+}
+
+impl WidgetSettings {
+    fn is_valid(&self) -> bool {
+        (0.0..=1.0).contains(&self.x) && (0.0..=1.0).contains(&self.y) && self.monitor.len() <= 2048
+    }
+
+    /// Overlay the fields present in `partial`; any bad value rejects all of it.
+    fn merged(&self, partial: &serde_json::Value) -> Result<Self, String> {
+        let invalid = || "ค่าการตั้งค่าวิดเจ็ตไม่ถูกต้อง".to_string();
+        let patch = partial.as_object().ok_or_else(invalid)?;
+        let mut value = serde_json::to_value(self).map_err(|_| invalid())?;
+        for (key, field) in patch {
+            value[key] = field.clone();
+        }
+        serde_json::from_value::<Self>(value)
+            .ok()
+            .filter(Self::is_valid)
+            .ok_or_else(invalid)
+    }
+}
+
+/// A bad `widget` resets only itself. Failing here would back up and reset the
+/// whole config, API key included.
+fn widget_or_default<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<WidgetSettings, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value)
+        .ok()
+        .filter(WidgetSettings::is_valid)
+        .unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
@@ -67,6 +164,8 @@ pub struct AppSettings {
     pub local_compute_device: ComputeDevice,
     pub local_idle_unload_sec: u32,
     pub cloud_api_enabled: bool,
+    #[serde(deserialize_with = "widget_or_default")]
+    pub widget: WidgetSettings,
 }
 
 impl Default for AppSettings {
@@ -97,6 +196,7 @@ impl Default for AppSettings {
             local_compute_device: ComputeDevice::Auto,
             local_idle_unload_sec: 300,
             cloud_api_enabled: true,
+            widget: WidgetSettings::default(),
         }
     }
 }
@@ -227,6 +327,11 @@ impl SettingsStore {
         Self::to_app_settings(&stored)
     }
 
+    /// The widget settings alone, without decrypting the API key.
+    pub fn widget(&self) -> WidgetSettings {
+        self.stored.read().rest.widget.clone()
+    }
+
     pub fn get_renderer(&self) -> RendererSettings {
         let mut rest = self.get();
         let has_api_key = !std::mem::take(&mut rest.api_key).is_empty();
@@ -241,11 +346,13 @@ impl SettingsStore {
         let obj = partial
             .as_object()
             .ok_or_else(|| "invalid settings payload".to_string())?;
-        let mut stored = self.stored.read().clone();
+        // Held until the save is done, so two writers cannot drop each other's change.
+        let mut current = self.stored.write();
+        let mut stored = current.clone();
 
         if let Some(url) = obj.get("apiBaseUrl").and_then(|v| v.as_str()) {
             if obj.get("apiKey").and_then(|v| v.as_str()).is_none() {
-                check_saved_key_origin(&self.get(), url)?;
+                check_saved_key_origin(&Self::to_app_settings(&current), url)?;
             }
         }
 
@@ -353,10 +460,13 @@ impl SettingsStore {
             stored.rest.local_idle_unload_sec = val as u32;
         }
         bool_field!("cloudApiEnabled", cloud_api_enabled);
+        if let Some(value) = obj.get("widget") {
+            stored.rest.widget = stored.rest.widget.merged(value)?;
+        }
 
         self.persist(&stored)?;
         let result = Self::to_app_settings(&stored);
-        *self.stored.write() = stored;
+        *current = stored;
         Ok(result)
     }
 }
@@ -721,7 +831,7 @@ mod tests {
 
     fn default_renderer_json() -> String {
         format!(
-            r#"{{"apiKey":"","hasApiKey":false,"apiBaseUrl":"https://openrouter.ai/api/v1","model":"microsoft/mai-transcribe-2.5","hotkey":"Control+Space","language":"","micDeviceId":"","launchAtStartup":false,"playSound":true,"maxDurationSec":120,"onboardingCompleted":false,"stripFillersEnabled":true,"thaiMaiYamokEnabled":true,"allowQuestionMark":true,"aiPolishEnabled":false,"polishCustomRules":"","chatModel":"google/gemini-2.5-flash-lite","rawDictateHotkey":"","translateHotkey":"Control+Alt+T","translateTargetLang":"en","saveHistory":true,"sttEngine":"cloud","localModelId":"{}","localComputeDevice":"auto","localIdleUnloadSec":300,"cloudApiEnabled":true}}"#,
+            r#"{{"apiKey":"","hasApiKey":false,"apiBaseUrl":"https://openrouter.ai/api/v1","model":"microsoft/mai-transcribe-2.5","hotkey":"Control+Space","language":"","micDeviceId":"","launchAtStartup":false,"playSound":true,"maxDurationSec":120,"onboardingCompleted":false,"stripFillersEnabled":true,"thaiMaiYamokEnabled":true,"allowQuestionMark":true,"aiPolishEnabled":false,"polishCustomRules":"","chatModel":"google/gemini-2.5-flash-lite","rawDictateHotkey":"","translateHotkey":"Control+Alt+T","translateTargetLang":"en","saveHistory":true,"sttEngine":"cloud","localModelId":"{}","localComputeDevice":"auto","localIdleUnloadSec":300,"cloudApiEnabled":true,"widget":{{"display":"auto-hide","dock":"bottom-center","x":0.5,"y":1.0,"monitor":"","snap":true,"locked":false,"showModeBadge":true,"showAppBadge":true,"theme":"auto"}}}}"#,
             crate::models::DEFAULT_LOCAL_MODEL_ID
         )
     }
@@ -743,12 +853,17 @@ mod tests {
                 "translateTargetLang": "ja", "saveHistory": false, "sttEngine": "local",
                 "localModelId": model_id, "localComputeDevice": "cpu", "localIdleUnloadSec": 7,
                 "cloudApiEnabled": false,
+                "widget": {
+                    "display": "always", "dock": "custom", "x": 0.25, "y": 0.75,
+                    "monitor": "DISPLAY2", "snap": false, "locked": true,
+                    "showModeBadge": false, "showAppBadge": false, "theme": "dark",
+                },
             }))
             .expect("set every field");
         assert_eq!(store.get().api_key, SENTINEL_KEY);
 
         let tail = format!(
-            r#""apiBaseUrl":"https://example.com/v1","model":"m","hotkey":"h","language":"th","micDeviceId":"mic","launchAtStartup":true,"playSound":false,"maxDurationSec":60,"onboardingCompleted":true,"stripFillersEnabled":false,"thaiMaiYamokEnabled":false,"allowQuestionMark":false,"aiPolishEnabled":true,"polishCustomRules":"rules","chatModel":"chat","rawDictateHotkey":"raw","translateHotkey":"tr","translateTargetLang":"ja","saveHistory":false,"sttEngine":"local","localModelId":"{model_id}","localComputeDevice":"cpu","localIdleUnloadSec":7,"cloudApiEnabled":false}}"#
+            r#""apiBaseUrl":"https://example.com/v1","model":"m","hotkey":"h","language":"th","micDeviceId":"mic","launchAtStartup":true,"playSound":false,"maxDurationSec":60,"onboardingCompleted":true,"stripFillersEnabled":false,"thaiMaiYamokEnabled":false,"allowQuestionMark":false,"aiPolishEnabled":true,"polishCustomRules":"rules","chatModel":"chat","rawDictateHotkey":"raw","translateHotkey":"tr","translateTargetLang":"ja","saveHistory":false,"sttEngine":"local","localModelId":"{model_id}","localComputeDevice":"cpu","localIdleUnloadSec":7,"cloudApiEnabled":false,"widget":{{"display":"always","dock":"custom","x":0.25,"y":0.75,"monitor":"DISPLAY2","snap":false,"locked":true,"showModeBadge":false,"showAppBadge":false,"theme":"dark"}}}}"#
         );
         let renderer = renderer_json(&store);
         assert_eq!(renderer, format!(r#"{{"apiKey":"","hasApiKey":true,{tail}"#));
@@ -821,6 +936,96 @@ mod tests {
             assert_eq!(disk["localModelId"], "gone-model");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn config_without_widget_gets_the_default_and_keeps_the_key() {
+        let raw = r#"{"apiKeyEncrypted":"sealed-sentinel","model":"kept"}"#;
+        let (dir, path) = temp_config("no_widget", Some(raw));
+        let store = super::SettingsStore::load_from(path);
+        assert!(store.take_load_warning().is_none());
+        assert_eq!(store.widget(), super::WidgetSettings::default());
+        assert_eq!(store.stored.read().api_key_encrypted, "sealed-sentinel");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bad_widget_on_disk_resets_only_the_widget() {
+        for bad in [
+            r#""nope""#,
+            "null",
+            "7",
+            r#"{"dock":"middle"}"#,
+            r#"{"snap":"yes"}"#,
+            r#"{"x":1.5,"theme":"dark"}"#,
+        ] {
+            let raw = format!(
+                r#"{{"apiKeyEncrypted":"sealed-sentinel","model":"kept","widget":{bad}}}"#
+            );
+            let (dir, path) = temp_config("bad_widget", Some(&raw));
+            let store = super::SettingsStore::load_from(path.clone());
+            assert!(store.take_load_warning().is_none(), "{bad}");
+            assert_eq!(store.widget(), super::WidgetSettings::default(), "{bad}");
+            assert_eq!(store.get().model, "kept");
+            assert_eq!(store.stored.read().api_key_encrypted, "sealed-sentinel");
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), raw);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn partial_widget_keeps_the_other_fields_and_bad_values_write_nothing() {
+        let (dir, path) = temp_config("widget_set", None);
+        let store = super::SettingsStore::load_from(path.clone());
+        store
+            .set(serde_json::json!({ "widget": { "dock": "top-left", "locked": true } }))
+            .expect("first patch");
+        store
+            .set(serde_json::json!({ "widget": { "theme": "light" } }))
+            .expect("second patch");
+        let widget = store.widget();
+        assert_eq!(widget.dock, super::Dock::TopLeft);
+        assert!(widget.locked);
+        assert_eq!(widget.theme, super::WidgetTheme::Light);
+
+        let before = std::fs::read(&path).expect("read");
+        for bad in [
+            serde_json::json!("x"),
+            serde_json::json!({ "dock": "middle" }),
+            serde_json::json!({ "display": "sometimes" }),
+            serde_json::json!({ "x": 1.01 }),
+            serde_json::json!({ "y": -0.1 }),
+            serde_json::json!({ "locked": "no" }),
+        ] {
+            store
+                .set(serde_json::json!({ "model": "changed", "widget": bad }))
+                .expect_err("invalid widget value");
+        }
+        assert_eq!(std::fs::read(&path).expect("read"), before);
+        assert_eq!(store.widget(), widget);
+        assert_ne!(store.get().model, "changed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_sets_do_not_drop_each_other() {
+        let (dir, path) = temp_config("concurrent_set", None);
+        let store = super::SettingsStore::load_from(path);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 0..50 {
+                    let _ = store.set(serde_json::json!({ "model": format!("m{i}") }));
+                }
+            });
+            scope.spawn(|| {
+                for i in 0..50 {
+                    let _ = store.set(serde_json::json!({ "language": format!("l{i}") }));
+                }
+            });
+        });
+        let settings = store.get();
+        assert_eq!((settings.model.as_str(), settings.language.as_str()), ("m49", "l49"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

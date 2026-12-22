@@ -6,3 +6,4 @@ pub mod transcription;
 pub mod updater;
 pub mod usage;
 pub mod local_models;
+pub mod window;
