@@ -1,0 +1,93 @@
+name: Linux Spike Build
+
+on:
+  push:
+    branches:
+      - spike/linux-build
+      - spike/macos-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            cmake \
+            libclang-dev \
+            clang \
+            pkg-config \
+            libasound2-dev
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check frontend types
+        run: npm run typecheck
+
+      - name: Run Rust unit tests (Linux, no default features)
+        continue-on-error: true
+        run: cargo test --locked --no-default-features
+        working-directory: src-tauri
+
+      - name: Build Linux bundles (deb, appimage)
+        run: |
+          npx tauri build \
+            --bundles deb,appimage \
+            --no-sign \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}' \
+            -- --no-default-features
+
+      - name: List generated artifacts
+        run: |
+          ls -lh src-tauri/target/release/bundle/deb/ || true
+          ls -lh src-tauri/target/release/bundle/appimage/ || true
+
+      - name: Upload deb artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openpood-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: warn
+
+      - name: Upload AppImage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openpood-linux-appimage
+          path: src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: warn

@@ -1,0 +1,89 @@
+name: macOS Spike Build
+
+on:
+  push:
+    branches:
+      - spike/macos-build
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-latest
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "13.4"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Check frontend types
+        run: npm run typecheck
+
+      - name: Run Rust unit tests (macOS arm64, no default features)
+        continue-on-error: true
+        run: cargo test --locked --no-default-features
+        working-directory: src-tauri
+
+      - name: Configure clang_rt.osx linker flag for ort-sys CoreML
+        run: |
+          RT_DIR=$(xcrun clang --print-runtime-dir)
+          echo "RT_DIR=$RT_DIR"
+          ls -lh "$RT_DIR"/libclang_rt.osx.a
+          echo "RUSTFLAGS=-C link-arg=-L$RT_DIR -C link-arg=-lclang_rt.osx" >> "$GITHUB_ENV"
+
+      - name: Build macOS bundles (app, dmg) ad-hoc unsigned
+        run: |
+          npx tauri build \
+            --bundles app,dmg \
+            --no-sign \
+            --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-","minimumSystemVersion":"13.4"}}}' \
+            -- --no-default-features
+
+      - name: Inspect and archive .app bundle
+        run: |
+          ls -lh src-tauri/target/release/bundle/macos/ || true
+          ls -lh src-tauri/target/release/bundle/dmg/ || true
+          if [ -d "src-tauri/target/release/bundle/macos/OpenPood.app" ]; then
+            codesign --verify --verbose=2 "src-tauri/target/release/bundle/macos/OpenPood.app" || true
+            plutil -p "src-tauri/target/release/bundle/macos/OpenPood.app/Contents/Info.plist" | grep -A1 NSMicrophoneUsageDescription || true
+            ditto -c -k --sequesterRsrc --keepParent \
+              "src-tauri/target/release/bundle/macos/OpenPood.app" \
+              "src-tauri/target/release/bundle/macos/OpenPood-arm64.app.zip"
+            ls -lh "src-tauri/target/release/bundle/macos/OpenPood-arm64.app.zip"
+          fi
+
+      - name: Upload .dmg artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openpood-macos-arm64-dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: warn
+
+      - name: Upload .app.zip artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openpood-macos-arm64-app
+          path: src-tauri/target/release/bundle/macos/*.app.zip
+          if-no-files-found: warn
