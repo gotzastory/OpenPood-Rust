@@ -6,7 +6,7 @@ use crate::pipeline::openrouter_models::{
     fetch_openrouter_catalog, test_cloud_connection as run_cloud_test, CloudTestResult,
     OpenRouterCatalog,
 };
-use crate::storage::settings::RendererSettings;
+use crate::storage::settings::{check_saved_key_origin, RendererSettings};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +41,8 @@ pub async fn test_cloud_connection(
         .filter(|k| !k.is_empty())
     {
         settings.api_key = key.to_string();
+    } else {
+        check_saved_key_origin(&settings, &request.api_base_url)?;
     }
     settings.api_base_url = request.api_base_url.trim().to_string();
     settings.model = request.model.trim().to_string();

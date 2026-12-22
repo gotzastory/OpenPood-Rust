@@ -19,12 +19,11 @@ function makeStatus(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
 }
 
 describe("isActionableUpdate", () => {
-  it("hides non-actionable phases (idle, checking, current, disabled, null)", () => {
+  it("hides non-actionable phases (idle, checking, current, null)", () => {
     expect(isActionableUpdate(null)).toBe(false);
     expect(isActionableUpdate(makeStatus({ phase: "idle", version: undefined }))).toBe(false);
     expect(isActionableUpdate(makeStatus({ phase: "checking", version: undefined }))).toBe(false);
     expect(isActionableUpdate(makeStatus({ phase: "current", version: undefined }))).toBe(false);
-    expect(isActionableUpdate(makeStatus({ phase: "disabled", version: undefined }))).toBe(false);
     expect(isActionableUpdate(makeStatus({ phase: "error", version: undefined }))).toBe(false);
   });
 

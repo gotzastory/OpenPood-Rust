@@ -147,6 +147,7 @@ pub async fn run_transcription(
         target.as_ref(),
         abort,
         services.state.app_handle.clone(),
+        saved_history_id.is_some(),
     )
     .await;
 

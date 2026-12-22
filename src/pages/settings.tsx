@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { UpdatePanel } from '../components/UpdatePanel';
 import { HotkeyBadges, HotkeyModal } from "../components/HotkeyModal";
 import { LocalModelManager } from "../components/LocalModelManager";
@@ -22,6 +22,8 @@ import {
   OPENROUTER_MODELS,
   OPENROUTER_MULTIMODAL_AUDIO_MODELS,
   PROVIDER_DEFAULTS,
+  detectProvider,
+  type ProviderKey,
   isOpenRouterMultimodalAudioModel,
   mergeModelOptions,
   type TranscriptionModel,
@@ -36,8 +38,6 @@ import {
   FIELD_LABEL,
   FIELD_SELECT,
 } from "../lib/uiClasses";
-
-export type ProviderKey = "openai" | "openrouter" | "gemini" | "elevenlabs" | "custom";
 
 /** API Base URL is auto-filled for built-in providers and only shown when Custom is selected. */
 export function shouldShowApiBaseUrl(provider: ProviderKey): boolean {
@@ -114,14 +114,6 @@ const WIDGET_DOCKS: { dock: Exclude<WidgetDock, "custom">; name: string }[] = [
   { dock: "bottom-right", name: "ล่างขวา" },
 ];
 
-function detectProvider(baseUrl: string): ProviderKey {
-  if (isElevenLabsProvider({ apiBaseUrl: baseUrl })) return "elevenlabs";
-  if (baseUrl === PROVIDER_PRESETS.openai.baseUrl) return "openai";
-  if (baseUrl === PROVIDER_PRESETS.openrouter.baseUrl) return "openrouter";
-  if (baseUrl === PROVIDER_PRESETS.gemini.baseUrl) return "gemini";
-  return "custom";
-}
-
 function initialForm(settings: AppSettings): SettingsForm {
   return {
     apiKey: "",
@@ -167,6 +159,10 @@ export function SettingsPage() {
     text: string;
     kind: "idle" | "success" | "error";
   }>({ text: "", kind: "idle" });
+  const messageTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (messageTimer.current !== null) window.clearTimeout(messageTimer.current);
+  }, []);
   const [openRouterCatalog, setOpenRouterCatalog] = useState<OpenRouterCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogNote, setCatalogNote] = useState("");
@@ -311,6 +307,11 @@ export function SettingsPage() {
     );
   };
 
+  const hideMessageLater = () => {
+    if (messageTimer.current !== null) window.clearTimeout(messageTimer.current);
+    messageTimer.current = window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
+  };
+
   // Only the hotkey is sent, so unsaved form edits are neither saved nor reset.
   const saveShortcut = async (key: ShortcutKey, hotkey: string) => {
     const next = await window.openpood.setSettings({ [key]: hotkey });
@@ -320,7 +321,7 @@ export function SettingsPage() {
       translateHotkey: next.translateHotkey,
     });
     setMessage({ text: "บันทึกคีย์ลัดแล้ว", kind: "success" });
-    window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
+    hideMessageLater();
   };
 
   // Only the changed widget field is sent; the backend merges it.
@@ -372,7 +373,7 @@ export function SettingsPage() {
       setMessage({ text: ipcErrorText(error, SAVE_ERROR_FALLBACK), kind: "error" });
     } finally {
       setSaving(false);
-      window.setTimeout(() => setMessage({ text: "", kind: "idle" }), 4000);
+      hideMessageLater();
     }
   };
 

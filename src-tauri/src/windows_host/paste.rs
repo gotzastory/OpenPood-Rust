@@ -35,6 +35,7 @@ pub async fn paste_at_cursor(
     target: Option<&ForegroundWindow>,
     abort: &AtomicBool,
     app: AppHandle,
+    text_saved: bool,
 ) -> PasteResult {
     if let Some(res) = early_abort(abort) {
         return res;
@@ -57,11 +58,12 @@ pub async fn paste_at_cursor(
     };
 
     // Only file drops are kept; other formats get overwritten by the transcript.
-    if before.has_files {
+    // With no History copy, overwrite files too: the transcript exists nowhere else.
+    if before.has_files && text_saved {
         return failed("clipboard-preserved");
     }
 
-    let previous = if before.has_unsupported {
+    let previous = if before.has_files || before.has_unsupported {
         None
     } else {
         snapshot_clipboard(MAX_CLIPBOARD_BYTES).ok()

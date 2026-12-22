@@ -34,11 +34,6 @@ pub fn delete_local_model(state: State<'_, AppState>, model_id: String) -> Resul
 }
 
 #[tauri::command]
-pub fn unload_local_model(state: State<'_, AppState>) -> bool {
-    state.local_models.unload_model()
-}
-
-#[tauri::command]
 pub fn get_local_runtime_info(state: State<'_, AppState>) -> LocalRuntimeInfo {
     state.local_models.runtime_info()
 }

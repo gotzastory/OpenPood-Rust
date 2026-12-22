@@ -13,6 +13,16 @@ function entry(id: string, timestamp: number): HistoryEntry {
   return { id, text: id, model: "m", timestamp, durationMs: 1000, wordCount: 1 };
 }
 
+const base = {
+  apiBaseUrl: "https://openrouter.ai/api/v1",
+  model: "",
+  language: "",
+  sttEngine: "cloud" as const,
+  localModelId: "",
+  cloudApiEnabled: true,
+  hasApiKey: false,
+};
+
 describe("homeSummary", () => {
   it("names the provider from the saved base URL", () => {
     expect(providerName("https://openrouter.ai/api/v1")).toBe("OpenRouter");
@@ -29,12 +39,21 @@ describe("homeSummary", () => {
   });
 
   it("builds the hero meta row and handles an empty model", () => {
-    expect(homeMeta({ apiBaseUrl: "https://openrouter.ai/api/v1", model: "openai/whisper-1", language: "" })).toEqual({
+    expect(homeMeta({ ...base, model: "openai/whisper-1" })).toEqual({
       provider: "OpenRouter",
       model: "openai/whisper-1",
       language: "ไทย + อังกฤษ",
+      privacy: expect.stringContaining("เสียงส่งไป"),
     });
-    expect(homeMeta({ apiBaseUrl: "", model: "", language: "th" }).model).toBe("ยังไม่ได้เลือกโมเดล");
+    expect(homeMeta({ ...base, apiBaseUrl: "", model: "", language: "th" }).model).toBe("ยังไม่ได้เลือกโมเดล");
+  });
+
+  it("never claims audio leaves the PC in local mode", () => {
+    const local = { ...base, sttEngine: "local" as const, localModelId: "small-q5_1" };
+    expect(homeMeta(local).model).toBe("small-q5_1");
+    expect(homeMeta(local).privacy).toContain("ไม่ออกจากเครื่อง");
+    expect(homeMeta({ ...local, hasApiKey: true }).privacy).toContain("ข้อความอาจถูกส่ง");
+    expect(homeMeta({ ...local, hasApiKey: true, cloudApiEnabled: false }).privacy).toContain("ไม่ออกจากเครื่อง");
   });
 
   it("keeps the newest entries first, capped at the Home limit", () => {

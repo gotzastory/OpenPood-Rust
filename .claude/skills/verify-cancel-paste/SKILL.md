@@ -45,7 +45,7 @@ Expected results at the sync commit:
 
 **F1: a cancel was lost when Escape landed before the backend started.** It broke `NoPasteAfterCancel`.
 
-1. You stop recording, and the widget calls `runTranscription`. The audio travels as a JSON number array, so a long recording takes a while to cross IPC.
+1. You stop recording, and the widget calls `runTranscription`. The audio travelled as a JSON number array then (raw bytes now), so a long recording took a while to cross IPC.
 2. You press Escape, and the widget calls `cancel_transcription`.
 3. The old `cancel_transcription` set the shared `transcription_abort`. Nothing was running yet, so it returned at once and the pill went idle.
 4. The old `begin_transcription` then reset the shared flag to false. Both abort checks passed, and the cancelled text was pasted.
@@ -58,6 +58,7 @@ Replay, before and after the fix, using the `verify-openpood` harness with its s
   - Racing, with 2,000,000-byte audio: 5 of 5 cancelled.
   - Racing, with 4,000-byte audio: 3 of 5 cancelled. In the other 2, the cancel landed after the early check (inferred). With no key, the run fails before it reaches the late check.
 - **After, cancel with a different id:** the run went on 10 of 10, so a cancel only hits its own run.
+- **Raw-body IPC (2026-12-22, uncommitted):** against a local fake provider that never replies, 2,000,000-byte audio, cancel on the same tick 5 of 5 and 100 ms later 5 of 5. Use a fake provider for this replay: with no key the run now fails before a racing cancel lands (0 of 5).
 - Each failed run shows a Windows "ทำงานไม่สำเร็จ" toast.
 
 **F2: the busy check was not atomic.** It broke `OneAtATime`. This was found by the model only. `RunSlots::begin` now takes the slot with one `compare_exchange`.

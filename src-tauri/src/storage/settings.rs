@@ -242,6 +242,15 @@ pub struct SettingsStore {
 }
 
 /// Pasted keys often carry stray spaces or line breaks.
+/// The one saved key belongs to the saved provider; never send it to another host.
+pub(crate) fn check_saved_key_origin(saved: &AppSettings, url: &str) -> Result<(), String> {
+    let origin = |raw: &str| url::Url::parse(raw.trim()).ok().map(|u| u.origin());
+    if saved.api_key.is_empty() || origin(url) == origin(&saved.api_base_url) {
+        return Ok(());
+    }
+    Err("เปลี่ยนผู้ให้บริการแล้ว กรุณาใส่ API Key ของผู้ให้บริการใหม่".into())
+}
+
 pub(crate) fn clean_api_key(raw: &str) -> String {
     raw.chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
@@ -340,6 +349,12 @@ impl SettingsStore {
         // Held until the save is done, so two writers cannot drop each other's change.
         let mut current = self.stored.write();
         let mut stored = current.clone();
+
+        if let Some(url) = obj.get("apiBaseUrl").and_then(|v| v.as_str()) {
+            if obj.get("apiKey").and_then(|v| v.as_str()).is_none() {
+                check_saved_key_origin(&Self::to_app_settings(&current), url)?;
+            }
+        }
 
         if let Some(api_key) = obj.get("apiKey").and_then(|v| v.as_str()) {
             let api_key = clean_api_key(api_key);
@@ -550,6 +565,23 @@ mod tests {
         assert!(!reloaded.rest.cloud_api_enabled);
         assert_eq!(reloaded.api_key_encrypted, "sealed-key-sentinel");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_key_is_never_reused_for_another_origin() {
+        let dir = std::env::temp_dir().join(format!("openpood_origin_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let store = super::SettingsStore::load_from(dir.join("config.json"));
+        let set = |v: serde_json::Value| store.set(v);
+
+        set(serde_json::json!({ "apiBaseUrl": "https://a.example/v1" })).expect("no key yet");
+        set(serde_json::json!({ "apiKey": "sk-a" })).expect("save key");
+        assert!(set(serde_json::json!({ "apiBaseUrl": "https://b.example/v1" })).is_err());
+        assert_eq!(store.get().api_base_url, "https://a.example/v1");
+        set(serde_json::json!({ "apiBaseUrl": "https://a.example/v2" })).expect("same origin");
+        set(serde_json::json!({ "apiBaseUrl": "https://b.example/v1", "apiKey": "sk-b" }))
+            .expect("new key");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

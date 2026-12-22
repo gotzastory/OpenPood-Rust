@@ -19,9 +19,11 @@ use super::catalog::{
     artifact_download_url, find_model, validate_download_url, CatalogModel, EngineKind,
     ModelArtifact, CATALOG,
 };
+use crate::pipeline::provider::wait_for_abort;
 use crate::storage;
 
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(150);
+const DOWNLOAD_CANCELLED_MSG: &str = "ยกเลิกการดาวน์โหลดแล้ว";
 const MAX_REDIRECTS: usize = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -515,8 +517,20 @@ impl ModelManager {
             let mut artifact_downloaded = existing_len;
 
             if existing_len < artifact.size_bytes {
-                let resp = send_following_redirects(http, url, existing_len)
-                    .await
+                let sent = tokio::select! {
+                    biased;
+                    _ = wait_for_abort(&cancel_flag) => {
+                        emit(progress(
+                            model,
+                            LocalModelProgressState::Cancelled,
+                            completed_prior_bytes + artifact_downloaded,
+                            total_bytes,
+                        ));
+                        return Err(DOWNLOAD_CANCELLED_MSG.to_string());
+                    }
+                    res = send_following_redirects(http, url, existing_len) => res,
+                };
+                let resp = sent
                     .map_err(|err| {
                         emit(failed(
                             model,
@@ -550,10 +564,16 @@ impl ModelManager {
                 };
 
                 let mut stream = resp.bytes_stream();
-                while let Some(chunk_res) = stream.next().await {
+                loop {
+                    // Race the cancel flag so a stalled connection can still be cancelled.
+                    let next = tokio::select! {
+                        biased;
+                        _ = wait_for_abort(&cancel_flag) => None,
+                        next = stream.next() => next,
+                    };
                     if cancel_flag.load(Ordering::SeqCst) {
                         let _ = file.flush();
-                        let err = "ยกเลิกการดาวน์โหลดแล้ว".to_string();
+                        let err = DOWNLOAD_CANCELLED_MSG.to_string();
                         emit(progress(
                             model,
                             LocalModelProgressState::Cancelled,
@@ -562,6 +582,7 @@ impl ModelManager {
                         ));
                         return Err(err);
                     }
+                    let Some(chunk_res) = next else { break };
 
                     let chunk = chunk_res.map_err(|e| {
                         let err = format!("การดาวน์โหลดขัดข้องกลางทาง: {e}");
@@ -619,7 +640,7 @@ impl ModelManager {
                 completed_prior_bytes,
                 total_bytes,
             ));
-            return Err("ยกเลิกการดาวน์โหลดแล้ว".to_string());
+            return Err(DOWNLOAD_CANCELLED_MSG.to_string());
         }
 
         emit(progress(
@@ -1029,6 +1050,44 @@ mod tests {
         assert!(!mgr.model_path(model.id).exists());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_works_while_the_server_is_silent() {
+        // Silent before the headers, then silent in the middle of the body.
+        for prefix in ["", "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nabc"] {
+            let dir = temp_models_dir("cancel_stall");
+            let mgr = Arc::new(ModelManager::with_dir(dir.clone()));
+            let payload = vec![0x11u8; 1000];
+            let model = single_file_test_model(payload.len(), sha256_hex(&payload));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/m.bin", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let _ = sock.read(&mut [0u8; 2048]).await;
+                let _ = sock.write_all(prefix.as_bytes()).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            });
+            let mgr_cancel = mgr.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                mgr_cancel.cancel_download("small-q5_1");
+            });
+
+            let mut last_state = None;
+            let client = Client::new();
+            let urls = [url];
+            let download = mgr.download_from_urls(&client, &model, &urls, |ev| {
+                last_state = Some(ev.state);
+            });
+            let res = tokio::time::timeout(Duration::from_secs(3), download)
+                .await
+                .expect("cancel must not wait for the server");
+
+            assert_eq!(res.err().as_deref(), Some(DOWNLOAD_CANCELLED_MSG));
+            assert_eq!(last_state, Some(LocalModelProgressState::Cancelled));
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[tokio::test]

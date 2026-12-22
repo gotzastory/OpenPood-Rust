@@ -154,7 +154,7 @@ pub async fn provider_json(
     provider_json_with_limit(request, label, timeout_ms, abort, MAX_RESPONSE_BYTES).await
 }
 
-async fn wait_for_abort(abort: &AtomicBool) {
+pub(crate) async fn wait_for_abort(abort: &AtomicBool) {
     while !abort.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
