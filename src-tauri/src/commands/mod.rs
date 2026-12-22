@@ -5,5 +5,4 @@ pub mod settings;
 pub mod transcription;
 pub mod updater;
 pub mod usage;
-pub mod window;
 pub mod local_models;

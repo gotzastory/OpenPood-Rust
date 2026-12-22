@@ -5,9 +5,6 @@ import { Icon } from './Icon';
 import { icons } from '../lib/icons';
 
 const LABELS: Record<UpdatePhase, string> = {
-  // The Tauri build has no updater yet (src/lib/openpood.ts always reports
-  // "disabled"), so this must not claim that a check ran.
-  disabled: 'ยังไม่เปิดการเช็กอัปเดตในแอป',
   idle: 'ยังไม่ได้เช็กในรอบนี้',
   checking: 'กำลังเช็กเวอร์ชันใหม่…',
   current: 'คุณใช้เวอร์ชันล่าสุดแล้ว',
@@ -17,12 +14,6 @@ const LABELS: Record<UpdatePhase, string> = {
   installing: 'กำลังเปิดตัวติดตั้ง แอปจะปิดและเปิดใหม่…',
   error: 'เช็กหรือดาวน์โหลดไม่สำเร็จ ลองใหม่อีกครั้ง',
 };
-
-/** Card subtitle (Figma Settings · "อัปเดต OpenPood"). */
-export function updateSubtitle(phase: UpdatePhase | undefined): string {
-  if (phase === 'disabled') return 'เวอร์ชันนี้ยังไม่เช็กอัปเดตเอง ติดตั้งเวอร์ชันใหม่ด้วยตัวติดตั้งล่าสุด';
-  return 'เช็กเวอร์ชันใหม่อัตโนมัติเมื่อเปิดแอป และทุก 2 ชั่วโมง';
-}
 
 /** "0.1.0" → "v0.1.0" for the version pill. */
 export function versionLabel(version: string): string {
@@ -55,14 +46,13 @@ export function UpdatePanel() {
     finally { setPending(false); }
   };
   const working = pending || status?.phase === 'checking' || status?.phase === 'downloading' || status?.phase === 'installing';
-  const live = status && status.phase !== 'disabled';
 
   return (
     <section className="card card-border update-card rounded-2xl bg-base-100" aria-labelledby="updates-title">
       <div className="card-body gap-4 p-5">
         <div>
           <h2 id="updates-title" className="text-base font-semibold">อัปเดต OpenPood</h2>
-          <p className="mt-0.5 text-xs text-secondary">{updateSubtitle(status?.phase)}</p>
+          <p className="mt-0.5 text-xs text-secondary">เช็กเวอร์ชันใหม่อัตโนมัติเมื่อเปิดแอป และทุก 2 ชั่วโมง</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {status && (
@@ -72,8 +62,7 @@ export function UpdatePanel() {
             </span>
           )}
           <p role="status" aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2 text-sm text-secondary">
-            {/* No dot for "disabled": it is a plain note, not a live status (Figma St3). */}
-            {live && (
+            {status && (
               <span
                 className={`status ${status.phase === 'error' ? 'status-error' : status.phase === 'available' || status.phase === 'downloaded' ? 'status-success' : status.phase === 'checking' || status.phase === 'downloading' || status.phase === 'installing' ? 'status-info' : 'status-neutral'}`}
                 aria-hidden="true"
@@ -84,7 +73,7 @@ export function UpdatePanel() {
             )}
             <span>{status ? LABELS[status.phase] : 'กำลังโหลด…'}</span>
           </p>
-          {live && (
+          {status && (
             <div className="flex flex-wrap gap-2">
               {status.phase !== 'downloaded' && status.phase !== 'installing' && (
                 <button type="button" className={`${BTN} quiet-outline-btn`} disabled={working} onClick={() => void run(() => window.openpood.checkForUpdates())}>

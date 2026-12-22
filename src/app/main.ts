@@ -9,8 +9,7 @@ installOpenPoodBridge();
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
-// "/apps" (per-app profiles) is not ported yet — Phase 2.
-const DASHBOARD_ROUTES = ["/", "/history", "/dictionary", "/settings"];
+const DASHBOARD_ROUTES = ["/", "/history", "/dictionary", "/apps", "/settings"];
 const hash = location.hash.replace(/^#/, "");
 // Tauri opens the main window as index.html?surface=main|onboarding#<route>.
 const surface = new URLSearchParams(location.search).get("surface");

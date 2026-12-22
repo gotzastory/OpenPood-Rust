@@ -45,13 +45,29 @@ pub struct LocalTranscribeRequest {
     pub abort: Arc<AtomicBool>,
 }
 
-/// Thin internal backend boundary so alternative local runtimes (e.g. ONNX/ort)
-/// can be swapped without touching callers.
-pub trait LocalSttBackend {
-    fn transcribe(
-        &self,
-        req: LocalTranscribeRequest,
-    ) -> impl std::future::Future<Output = Result<String, String>> + Send;
+/// Cuts long audio into pieces of at most `max` samples, moving each cut to the
+/// quietest 100 ms in the last 2 s so a word is not split in half.
+pub(crate) fn split_at_quiet(samples: &[f32], max: usize) -> Vec<&[f32]> {
+    const FRAME: usize = 1_600;
+    const SEARCH: usize = 32_000;
+    let mut rest = samples;
+    let mut chunks = Vec::new();
+    while rest.len() > max {
+        let cut = (max.saturating_sub(SEARCH)..=max.saturating_sub(FRAME))
+            .step_by(FRAME)
+            .min_by(|&a, &b| {
+                let energy = |at: usize| rest[at..at + FRAME].iter().map(|s| s * s).sum::<f32>();
+                energy(a).total_cmp(&energy(b))
+            })
+            .map_or(max, |at| at + FRAME / 2);
+        let (head, tail) = rest.split_at(cut);
+        chunks.push(head);
+        rest = tail;
+    }
+    if !rest.is_empty() {
+        chunks.push(rest);
+    }
+    chunks
 }
 
 pub struct WhisperEngine {
@@ -102,7 +118,7 @@ impl WhisperEngine {
         abort: Arc<AtomicBool>,
     ) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let mut state = ctx
@@ -140,7 +156,7 @@ impl WhisperEngine {
             .map_err(|e| format!("{e:?}"))?;
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let mut out = String::new();
@@ -153,7 +169,7 @@ impl WhisperEngine {
     }
 }
 
-impl LocalSttBackend for WhisperEngine {
+impl WhisperEngine {
     async fn transcribe(&self, req: LocalTranscribeRequest) -> Result<String, String> {
         let model_path = self.manager.model_path(&req.model_id);
         if !model_path.is_file() {
@@ -163,7 +179,7 @@ impl LocalSttBackend for WhisperEngine {
             ));
         }
         if req.abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let effective_language =
@@ -305,22 +321,10 @@ fn load_with_fallback(
     }
 }
 
-/// CPU-only ONNX Runtime (`ort`) backend entry point.
-/// Phase 1 provides the verified runtime session builder, single-slot `LoadedSlot` compatibility,
-/// and dispatcher wiring; Phase 2/3 plug in Paxa PoopeyASR-50M and FastConformer pipelines.
-pub struct OnnxEngine {
-    manager: Arc<ModelManager>,
-    engine_kind: EngineKind,
-}
+/// Shared CPU-only ONNX Runtime (`ort`) setup for the ONNX backends.
+pub struct OnnxEngine;
 
 impl OnnxEngine {
-    pub fn new(manager: Arc<ModelManager>, engine_kind: EngineKind) -> Self {
-        Self {
-            manager,
-            engine_kind,
-        }
-    }
-
     pub fn cpu_threads() -> usize {
         std::thread::available_parallelism()
             .map(|n| n.get().min(8))
@@ -353,45 +357,6 @@ impl OnnxEngine {
     }
 }
 
-impl LocalSttBackend for OnnxEngine {
-    async fn transcribe(&self, req: LocalTranscribeRequest) -> Result<String, String> {
-        if req.abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
-        }
-        let Some(model) = find_model(&req.model_id) else {
-            return Err(format!("ไม่พบโมเดลออฟไลน์ '{}' ในรายการ", req.model_id));
-        };
-        if !self.manager.is_model_installed(model) {
-            return Err(format!(
-                "ยังไม่ได้ดาวน์โหลดโมเดลออฟไลน์ '{}' กรุณาเปิดหน้าตั้งค่าเพื่อดาวน์โหลดก่อนใช้งาน",
-                req.model_id
-            ));
-        }
-
-        let manager = self.manager.clone();
-        match self.engine_kind {
-            EngineKind::PaxaOnnx => {
-                run_onnx(manager, req, PaxaSessions::load, PaxaSessions::transcribe).await
-            }
-            EngineKind::FastConformerOnnx => {
-                run_onnx(
-                    manager,
-                    req,
-                    FastConformerSessions::load,
-                    FastConformerSessions::transcribe,
-                )
-                .await
-            }
-            EngineKind::VisaiOnnx => {
-                run_onnx(manager, req, VisaiSessions::load, VisaiSessions::transcribe).await
-            }
-            EngineKind::WhisperGgml => {
-                Err("โมเดล Whisper ต้องรันผ่าน WhisperEngine".to_string())
-            }
-        }
-    }
-}
-
 /// Runs one ONNX backend on a blocking thread, reusing its sessions while they
 /// stay in the single model slot.
 async fn run_onnx<S: Send + 'static>(
@@ -400,6 +365,15 @@ async fn run_onnx<S: Send + 'static>(
     load: fn(&Path) -> Result<S, String>,
     transcribe: fn(&mut S, &[f32], &AtomicBool) -> Result<String, String>,
 ) -> Result<String, String> {
+    if req.abort.load(Ordering::SeqCst) {
+        return Err(crate::runtime::CANCELLED_MSG.to_string());
+    }
+    if !find_model(&req.model_id).is_some_and(|model| manager.is_model_installed(model)) {
+        return Err(format!(
+            "ยังไม่ได้ดาวน์โหลดโมเดลออฟไลน์ '{}' กรุณาเปิดหน้าตั้งค่าเพื่อดาวน์โหลดก่อนใช้งาน",
+            req.model_id
+        ));
+    }
     tokio::task::spawn_blocking(move || -> Result<String, String> {
         let cached = manager
             .get_loaded_handle(&req.model_id, Some("onnx-cpu"))
@@ -429,37 +403,25 @@ async fn run_onnx<S: Send + 'static>(
     .map_err(|e| format!("เกิดข้อผิดพลาดในเธรดถอดเสียง ONNX: {e}"))?
 }
 
-/// Top-level local STT backend dispatcher routing requests by `CatalogModel.engine_kind`.
-pub struct LocalSttDispatcher {
+/// Routes a local transcription to its backend by the catalog's engine kind.
+pub async fn transcribe_local_model(
     manager: Arc<ModelManager>,
-}
-
-impl LocalSttDispatcher {
-    pub fn new(manager: Arc<ModelManager>) -> Self {
-        Self { manager }
-    }
-
-    pub fn resolve_engine_kind(model_id: &str) -> Result<EngineKind, String> {
-        find_model(model_id)
-            .map(|m| m.engine_kind)
-            .ok_or_else(|| format!("ไม่พบโมเดลออฟไลน์ '{model_id}' ในรายการ"))
-    }
-}
-
-impl LocalSttBackend for LocalSttDispatcher {
-    async fn transcribe(&self, req: LocalTranscribeRequest) -> Result<String, String> {
-        let engine_kind = Self::resolve_engine_kind(&req.model_id)?;
-        match engine_kind {
-            EngineKind::WhisperGgml => {
-                WhisperEngine::new(self.manager.clone())
-                    .transcribe(req)
-                    .await
-            }
-            EngineKind::PaxaOnnx | EngineKind::FastConformerOnnx | EngineKind::VisaiOnnx => {
-                OnnxEngine::new(self.manager.clone(), engine_kind)
-                    .transcribe(req)
-                    .await
-            }
+    req: LocalTranscribeRequest,
+) -> Result<String, String> {
+    let Some(model) = find_model(&req.model_id) else {
+        return Err(format!("ไม่พบโมเดลออฟไลน์ '{}' ในรายการ", req.model_id));
+    };
+    match model.engine_kind {
+        EngineKind::WhisperGgml => WhisperEngine::new(manager).transcribe(req).await,
+        EngineKind::PaxaOnnx => {
+            run_onnx(manager, req, PaxaSessions::load, PaxaSessions::transcribe).await
+        }
+        EngineKind::FastConformerOnnx => {
+            let (load, run) = (FastConformerSessions::load, FastConformerSessions::transcribe);
+            run_onnx(manager, req, load, run).await
+        }
+        EngineKind::VisaiOnnx => {
+            run_onnx(manager, req, VisaiSessions::load, VisaiSessions::transcribe).await
         }
     }
 }
@@ -637,41 +599,55 @@ mod tests {
         assert!(mgr.runtime_info().loaded_model_id.is_none());
     }
 
+    fn engine_kind(model_id: &str) -> Option<EngineKind> {
+        find_model(model_id).map(|m| m.engine_kind)
+    }
+
+    #[test]
+    fn long_audio_is_cut_in_the_quiet_part_without_losing_samples() {
+        let max = 160_000;
+        let mut audio = vec![0.5f32; 400_000];
+        audio[140_800..142_400].fill(0.0);
+        let chunks = split_at_quiet(&audio, max);
+        assert_eq!(chunks[0].len(), 141_600);
+        assert!(chunks.iter().all(|c| !c.is_empty() && c.len() <= max));
+        assert_eq!(chunks.concat(), audio);
+        assert_eq!(split_at_quiet(&audio[..max], max).len(), 1);
+    }
+
     #[tokio::test]
     async fn dispatcher_routes_whisper_models_and_rejects_unknown_id() {
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("large-v3-turbo-q5_0"),
-            Ok(EngineKind::WhisperGgml)
+            engine_kind("large-v3-turbo-q5_0"),
+            Some(EngineKind::WhisperGgml)
         );
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("typhoon-whisper-turbo-q5_0"),
-            Ok(EngineKind::WhisperGgml)
+            engine_kind("typhoon-whisper-turbo-q5_0"),
+            Some(EngineKind::WhisperGgml)
         );
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("paxa-poopeyasr-50m-int8"),
-            Ok(EngineKind::PaxaOnnx)
+            engine_kind("paxa-poopeyasr-50m-int8"),
+            Some(EngineKind::PaxaOnnx)
         );
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("typhoon-asr-edge-int8"),
-            Ok(EngineKind::FastConformerOnnx)
+            engine_kind("typhoon-asr-edge-int8"),
+            Some(EngineKind::FastConformerOnnx)
         );
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("openthai2.1-asr-edge"),
-            Ok(EngineKind::FastConformerOnnx)
+            engine_kind("openthai2.1-asr-edge"),
+            Some(EngineKind::FastConformerOnnx)
         );
         assert_eq!(
-            LocalSttDispatcher::resolve_engine_kind("visai-openspeech-offline-flash"),
-            Ok(EngineKind::VisaiOnnx)
+            engine_kind("visai-openspeech-offline-flash"),
+            Some(EngineKind::VisaiOnnx)
         );
-        assert!(LocalSttDispatcher::resolve_engine_kind("non-existent-model").is_err());
+        assert_eq!(engine_kind("non-existent-model"), None);
 
         let dir = std::env::temp_dir().join(format!("openpood_disp_{}", uuid::Uuid::new_v4()));
         let mgr = Arc::new(ModelManager::with_dir(dir));
-        let dispatcher = LocalSttDispatcher::new(mgr);
 
         // Unknown model ID fails immediately at dispatcher boundary.
-        let err = dispatcher
-            .transcribe(LocalTranscribeRequest {
+        let err = transcribe_local_model(mgr.clone(), LocalTranscribeRequest {
                 model_id: "unknown-model".to_string(),
                 compute_device: ComputeDevice::Cpu,
                 language: None,
@@ -684,8 +660,7 @@ mod tests {
         assert!(err.contains("ไม่พบโมเดลออฟไลน์"));
 
         // Known Whisper model not downloaded yet routes to WhisperEngine and reports not installed.
-        let err = dispatcher
-            .transcribe(LocalTranscribeRequest {
+        let err = transcribe_local_model(mgr.clone(), LocalTranscribeRequest {
                 model_id: "small-q5_1".to_string(),
                 compute_device: ComputeDevice::Cpu,
                 language: None,

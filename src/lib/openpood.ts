@@ -21,10 +21,14 @@ import type { UpdateStatus } from "./updateTypes";
 
 function onEvent<T>(event: string, callback: (payload: T) => void): () => void {
   let unlisten: UnlistenFn | undefined;
+  let disposed = false;
   void listen<T>(event, (e) => callback(e.payload)).then((fn) => {
-    unlisten = fn;
+    // Cleanup can run before listen() resolves.
+    if (disposed) void fn();
+    else unlisten = fn;
   });
   return () => {
+    disposed = true;
     void unlisten?.();
   };
 }
@@ -51,8 +55,6 @@ export const openpood = {
     invoke("fetch_openrouter_models"),
   testCloudConnection: (request: TestCloudRequest): Promise<CloudTestResult> =>
     invoke("test_cloud_connection", { request }),
-  openMainWindow: (route = "/"): Promise<void> =>
-    invoke("open_main_window", { route }),
   runTranscription: async (
     requestId: string,
     buffer: ArrayBuffer,
@@ -60,13 +62,14 @@ export const openpood = {
     durationMs: number,
     mode: RecordingMode = "dictate",
   ): Promise<TranscribeResult> => {
-    const audio = Array.from(new Uint8Array(buffer));
-    return invoke("run_transcription", {
-      requestId,
-      audio,
-      mimeType,
-      durationMs,
-      mode,
+    // Raw body: a JSON number array of a long recording is several times its size.
+    return invoke("run_transcription", new Uint8Array(buffer), {
+      headers: {
+        "request-id": requestId,
+        "mime-type": mimeType,
+        "duration-ms": String(durationMs),
+        mode,
+      },
     });
   },
   onToggleRecording: (callback: (mode: RecordingMode) => void) =>
@@ -108,7 +111,6 @@ export const openpood = {
     invoke("cancel_local_model_download", { modelId }),
   deleteLocalModel: (modelId: string): Promise<void> =>
     invoke("delete_local_model", { modelId }),
-  unloadLocalModel: (): Promise<boolean> => invoke("unload_local_model"),
   getLocalRuntimeInfo: (): Promise<LocalRuntimeInfo> =>
     invoke("get_local_runtime_info"),
   onLocalModelProgress: (callback: (progress: LocalModelProgress) => void) =>

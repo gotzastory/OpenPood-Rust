@@ -148,7 +148,11 @@ export function HomePage() {
             กดปุ่มลัดเพื่อเริ่มพูด กดอีกครั้งเพื่อจบ แล้ว OpenPood จะวางข้อความให้ตรง cursor
           </p>
         </div>
-        {settings.hasApiKey ? (
+        {settings.sttEngine === "local" ? (
+          <span className="badge badge-soft badge-info gap-1.5 text-xs" role="status">
+            โหมดออฟไลน์
+          </span>
+        ) : settings.hasApiKey ? (
           <span className="badge badge-soft badge-success gap-1.5 text-xs" role="status">
             <span className="status status-success" aria-hidden="true" />
             พร้อมใช้งาน
@@ -184,7 +188,7 @@ export function HomePage() {
           </dl>
           <p className="flex items-center gap-1.5 text-xs text-secondary [&_svg]:h-3.5 [&_svg]:w-3.5">
             <Icon svg={icons.lock} />
-            เสียงส่งไปยังผู้ให้บริการที่คุณเลือก ประวัติถูกเข้ารหัสเก็บในเครื่อง
+            {meta.privacy}
           </p>
         </div>
       </section>

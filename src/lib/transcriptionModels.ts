@@ -8,6 +8,15 @@ export const PROVIDER_DEFAULTS = {
   elevenlabs: { baseUrl: ELEVENLABS_API_BASE, chatModel: "" },
 } as const;
 
+export type ProviderKey = keyof typeof PROVIDER_DEFAULTS | "custom";
+
+/** Which built-in provider a saved base URL belongs to (trailing slashes ignored, like Rust). */
+export function detectProvider(baseUrl: string): ProviderKey {
+  const url = baseUrl.replace(/\/+$/, "");
+  const keys = Object.keys(PROVIDER_DEFAULTS) as (keyof typeof PROVIDER_DEFAULTS)[];
+  return keys.find((key) => PROVIDER_DEFAULTS[key].baseUrl === url) ?? "custom";
+}
+
 export const ELEVENLABS_MODELS: TranscriptionModel[] = [
   { id: ELEVENLABS_DEFAULT_MODEL, name: 'Scribe v2' },
   { id: 'scribe_v1', name: 'Scribe v1' },

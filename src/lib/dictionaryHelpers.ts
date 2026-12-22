@@ -1,5 +1,5 @@
 import { isElevenLabsProvider } from "./elevenlabs";
-import { isOpenRouterMultimodalAudioModel } from "./transcriptionModels";
+import { detectProvider, isOpenRouterMultimodalAudioModel } from "./transcriptionModels";
 import type { AppSettings, CorrectionRule, OpenRouterCatalog } from "../types";
 
 export interface DictionaryPrefill {
@@ -156,14 +156,6 @@ export function removeDictionaryItem(
   };
 }
 
-function isOpenRouterUrl(apiBaseUrl: string): boolean {
-  try {
-    return new URL(apiBaseUrl).hostname.toLowerCase().includes("openrouter.ai");
-  } catch {
-    return apiBaseUrl.toLowerCase().includes("openrouter.ai");
-  }
-}
-
 /**
  * Mirrors backend `supportsWhisperPrompt` + ElevenLabs check so Dictionary can warn
  * clearly when the active STT provider/model ignores prompt-bias hints.
@@ -173,7 +165,7 @@ export function supportsPromptBias(
   catalog?: OpenRouterCatalog | null,
 ): boolean {
   if (isElevenLabsProvider(settings)) return false;
-  if (!isOpenRouterUrl(settings.apiBaseUrl)) return true;
+  if (detectProvider(settings.apiBaseUrl) !== "openrouter") return true;
 
   const id = settings.model.trim().toLowerCase();
   if (!id) return true;

@@ -35,7 +35,6 @@ pub enum CheckReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdatePhase {
-    Disabled,
     Idle,
     Checking,
     Current,
@@ -70,7 +69,6 @@ impl UpdatePhase {
                 | Self::Downloading
                 | Self::Downloaded
                 | Self::Installing
-                | Self::Disabled
         )
     }
 }
@@ -937,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn should_check_blocks_exactly_the_in_flight_and_disabled_phases() {
+    fn should_check_blocks_exactly_the_in_flight_phases() {
         let s = ScheduleState::default();
         let allowed = |phase| should_check(&s, phase, false, CheckReason::Manual, Instant::now());
         for phase in [
@@ -945,7 +943,6 @@ mod tests {
             UpdatePhase::Downloading,
             UpdatePhase::Downloaded,
             UpdatePhase::Installing,
-            UpdatePhase::Disabled,
         ] {
             assert!(!allowed(phase), "{phase:?} must block checks");
         }

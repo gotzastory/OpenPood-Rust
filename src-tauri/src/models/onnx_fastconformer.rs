@@ -9,7 +9,7 @@ use ort::value::Tensor;
 use realfft::{RealFftPlanner, RealToComplex};
 use serde::Deserialize;
 
-use super::engine::OnnxEngine;
+use super::engine::{split_at_quiet, OnnxEngine};
 
 pub const SAMPLE_RATE: usize = 16_000;
 const DEFAULT_N_FFT: usize = 512;
@@ -207,7 +207,7 @@ impl FastConformerSessions {
 
     pub fn transcribe(&mut self, samples: &[f32], abort: &AtomicBool) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
         if samples.len() < self.cfg.hop * 2 {
             return Ok(String::new());
@@ -217,9 +217,9 @@ impl FastConformerSessions {
         }
 
         let mut parts = Vec::new();
-        for chunk in samples.chunks(MAX_CHUNK_SAMPLES) {
+        for chunk in split_at_quiet(samples, MAX_CHUNK_SAMPLES) {
             if abort.load(Ordering::SeqCst) {
-                return Err("ยกเลิกการทำงานแล้ว".to_string());
+                return Err(crate::runtime::CANCELLED_MSG.to_string());
             }
             if chunk.len() < self.cfg.hop * 2 {
                 continue;
@@ -235,7 +235,7 @@ impl FastConformerSessions {
 
     fn transcribe_chunk(&mut self, wav: &[f32], abort: &AtomicBool) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let (feats, t_padded, n_frames) = extract_nemo_mel(
@@ -288,7 +288,7 @@ impl FastConformerSessions {
             return Ok(String::new());
         }
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         // Stage 2: Greedy TDT decoding loop
@@ -306,7 +306,7 @@ impl FastConformerSessions {
 
         while t < enc_len {
             if abort.load(Ordering::SeqCst) {
-                return Err("ยกเลิกการทำงานแล้ว".to_string());
+                return Err(crate::runtime::CANCELLED_MSG.to_string());
             }
 
             // Extract frame `t` from `[1, enc_dim, enc_t_total]` -> `[1, enc_dim, 1]`

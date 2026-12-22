@@ -216,9 +216,7 @@ pub fn run() {
             commands::local_models::download_local_model,
             commands::local_models::cancel_local_model_download,
             commands::local_models::delete_local_model,
-            commands::local_models::unload_local_model,
             commands::local_models::get_local_runtime_info,
-            commands::window::open_main_window,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

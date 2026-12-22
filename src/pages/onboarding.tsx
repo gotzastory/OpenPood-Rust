@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createRoot } from "react-dom/client";
-import { ELEVENLABS_DEFAULT_MODEL, isElevenLabsProvider } from "../lib/elevenlabs";
-import { PROVIDER_DEFAULTS } from "../lib/transcriptionModels";
+import { ELEVENLABS_DEFAULT_MODEL } from "../lib/elevenlabs";
+import { detectProvider, OPENROUTER_MODELS, PROVIDER_DEFAULTS } from "../lib/transcriptionModels";
 import { resolveInitialTheme } from "../lib/theme";
 import { MIC_PERMISSION_HINT, micOptions, useMicDevices, type MicDeviceList } from "../lib/micDevices";
 import { goToDashboardAfterOnboarding } from "../lib/onboardingExit";
@@ -19,9 +19,9 @@ const PROVIDERS: ProviderPreset[] = [
   {
     key: "openrouter",
     name: "OpenRouter (แนะนำ)",
-    sub: "gemini-3.5-transcribe · gemini-3.5-flash-lite",
+    sub: "mai-transcribe-2.5 · gemini-2.5-flash-lite",
     baseUrl: PROVIDER_DEFAULTS.openrouter.baseUrl,
-    model: "google/gemini-3.5-transcribe",
+    model: OPENROUTER_MODELS[0].id,
   },
   {
     key: "gemini",
@@ -61,11 +61,19 @@ interface OnboardingState {
   hotkey: string;
 }
 
-function providerFromUrl(baseUrl: string): ProviderPreset["key"] {
-  if (isElevenLabsProvider({ apiBaseUrl: baseUrl })) return "elevenlabs";
-  if (baseUrl.includes("openai.com")) return "openai";
-  if (baseUrl.includes("generativelanguage.googleapis.com")) return "gemini";
-  return "openrouter";
+// There is no card for a custom URL, so it starts on the default one.
+function onboardingProvider(baseUrl: string): ProviderPreset["key"] {
+  const key = detectProvider(baseUrl);
+  return key === "custom" ? "openrouter" : key;
+}
+
+// Mirrors the Rust rule: a saved key is only reused on the same origin.
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 function Waveform() {
@@ -87,7 +95,8 @@ function Waveform() {
 
 export function OnboardingPage() {
   const [state, setState] = useState<OnboardingState | null>(null);
-  const [hasSavedApiKey, setHasSavedApiKey] = useState(false);
+  // Base URL the saved API key belongs to; null when no key is saved.
+  const [savedKeyUrl, setSavedKeyUrl] = useState<string | null>(null);
   const [micStatus, setMicStatus] = useState("ยังไม่ได้เชื่อมต่อ");
   const [micError, setMicError] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -108,12 +117,12 @@ export function OnboardingPage() {
         if (!active) return;
         setState({
           step: 0,
-          provider: providerFromUrl(existing.apiBaseUrl),
+          provider: onboardingProvider(existing.apiBaseUrl),
           apiKey: "",
           micDeviceId: existing.micDeviceId,
           hotkey: existing.hotkey || "Control+Space",
         });
-        setHasSavedApiKey(existing.hasApiKey);
+        setSavedKeyUrl(existing.hasApiKey ? existing.apiBaseUrl : null);
       })
       .catch((error: unknown) => {
         console.error(error);
@@ -229,7 +238,7 @@ export function OnboardingPage() {
         // Issue #6: also leave ?surface=onboarding, or main.ts reopens step 1.
         goToDashboardAfterOnboarding();
       } else {
-        setHasSavedApiKey(saved.hasApiKey);
+        setSavedKeyUrl(saved.hasApiKey ? saved.apiBaseUrl : null);
         setState((current) => current
           ? { ...current, apiKey: "", hotkey: saved.hotkey, step: TOTAL_STEPS - 1 }
           : current);
@@ -260,6 +269,7 @@ export function OnboardingPage() {
 
   const provider =
     PROVIDERS.find((item) => item.key === state.provider) ?? PROVIDERS[0];
+  const hasSavedApiKey = savedKeyUrl !== null && sameOrigin(savedKeyUrl, provider.baseUrl);
   const next = () => {
     if (state.step === 1 && !state.apiKey.trim() && !hasSavedApiKey) {
       setSaveError("ใส่ API Key ก่อนเพื่อไปต่อ");

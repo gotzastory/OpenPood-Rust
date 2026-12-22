@@ -1,3 +1,5 @@
+use tauri::ipc::{InvokeBody, Request};
+use tauri::http::HeaderMap;
 use tauri::State;
 
 use crate::app_state::{AppState, WidgetState};
@@ -13,15 +15,33 @@ fn valid_request_id(id: &str) -> bool {
 
 const ALLOWED_MIME: &[&str] = &["audio/webm", "audio/webm;codecs=opus", "audio/wav"];
 
-#[tauri::command(rename_all = "camelCase")]
-pub async fn run_transcription(
-    state: State<'_, AppState>,
+struct RunMeta {
     request_id: String,
-    audio: Vec<u8>,
     mime_type: String,
     duration_ms: u64,
-    mode: Option<RecordingMode>,
+    mode: RecordingMode,
+}
+
+/// The audio is the raw IPC body, so everything else travels in headers.
+fn read_meta(headers: &HeaderMap) -> Option<RunMeta> {
+    let text = |name: &str| headers.get(name)?.to_str().ok().map(str::to_string);
+    Some(RunMeta {
+        request_id: text("request-id")?,
+        mime_type: text("mime-type")?,
+        duration_ms: text("duration-ms")?.parse().ok()?,
+        mode: serde_json::from_value(text("mode")?.into()).ok()?,
+    })
+}
+
+#[tauri::command]
+pub async fn run_transcription(
+    state: State<'_, AppState>,
+    request: Request<'_>,
 ) -> Result<TranscribeResult, String> {
+    let (Some(meta), InvokeBody::Raw(audio)) = (read_meta(request.headers()), request.body()) else {
+        return Ok(fail("invalid transcription payload".into()));
+    };
+    let RunMeta { request_id, mime_type, duration_ms, mode } = meta;
     let max_ms = u64::from(MAX_RECORDING_SEC) * 1000 + RECORDER_STOP_TIMEOUT_MS;
     if !valid_request_id(&request_id)
         || !ALLOWED_MIME.contains(&mime_type.as_str())
@@ -33,7 +53,6 @@ pub async fn run_transcription(
         return Ok(fail("invalid transcription payload".into()));
     }
 
-    let mode = mode.unwrap_or(RecordingMode::Dictate);
     let settings = state.settings.get();
     if mode == RecordingMode::Translate && is_eleven_labs(&settings) {
         return Ok(fail(crate::runtime::ELEVENLABS_STT_ONLY_MESSAGE.into()));
@@ -48,7 +67,7 @@ pub async fn run_transcription(
         abort: abort.clone(),
     };
 
-    let result = pipeline_run(services, audio, mime_type, duration_ms, mode).await;
+    let result = pipeline_run(services, audio.clone(), mime_type, duration_ms, mode).await;
     state.runs.end(&request_id);
 
     if !result.ok {
@@ -98,4 +117,29 @@ pub fn report_recording_error(state: State<'_, AppState>) -> Result<(), String> 
         "อัดเสียงไม่สำเร็จ",
         "ตรวจสอบสิทธิ์ไมโครโฟนและอุปกรณ์ แล้วลองใหม่",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_metadata_is_read_from_headers() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("request-id", "id-1"),
+            ("mime-type", "audio/webm;codecs=opus"),
+            ("duration-ms", "1500"),
+            ("mode", "translate"),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let meta = read_meta(&headers).expect("all headers present");
+        assert_eq!((meta.request_id.as_str(), meta.duration_ms), ("id-1", 1500));
+        assert_eq!(meta.mime_type, "audio/webm;codecs=opus");
+        assert!(meta.mode == RecordingMode::Translate);
+
+        headers.insert("duration-ms", "-1".parse().unwrap());
+        assert!(read_meta(&headers).is_none());
+    }
 }

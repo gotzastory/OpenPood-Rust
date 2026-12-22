@@ -224,7 +224,7 @@ describe("modelDisplayMeta", () => {
         "น้ำหนักโมเดลใช้สัญญาอนุญาต CC-BY-SA-4.0 (ต้องระบุที่มา VISAI OpenSpeech by VISAI AI · Powered by VISAI OpenSpeech)",
     };
     const visai = modelDisplayMeta(visaiModel);
-    expect(visai.sizeLabel).toBe("~1.01 GB (FP32)");
+    expect(visai.sizeLabel).toBe("~1.06 GB");
     expect(visai.badges.some((b) => b.text === "ไทย + อังกฤษ + จีน" && b.accent)).toBe(true);
     expect(visai.badges.some((b) => b.text === "ONNX Edge (CPU)")).toBe(true);
     expect(modelLicenseView(visaiModel)).toEqual({

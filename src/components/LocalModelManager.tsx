@@ -31,73 +31,17 @@ interface ModelDisplayMeta {
   badges: { text: string; accent?: boolean }[];
 }
 
-const KNOWN_MODEL_META: Record<string, ModelDisplayMeta> = {
-  "large-v3-turbo-q5_0": {
-    sizeLabel: "~574 MB",
-    memoryLabel: "VRAM/RAM ~0.8–1.2 GB",
-    badges: [
-      { text: "แนะนำ", accent: true },
-      { text: "ไทยแม่น + เร็ว" },
-    ],
-  },
-  "small-q5_1": {
-    sizeLabel: "~190 MB",
-    memoryLabel: "VRAM/RAM ~0.4–0.5 GB",
-    badges: [{ text: "เบา · ประหยัด RAM" }],
-  },
-  "large-v3-turbo-q8_0": {
-    sizeLabel: "~874 MB",
-    memoryLabel: "VRAM/RAM ~1.2–1.6 GB",
-    badges: [{ text: "แม่นสูงสุด · VRAM 4 GB+" }],
-  },
-  "typhoon-whisper-turbo-q5_0": {
-    sizeLabel: "~574 MB",
-    memoryLabel: "VRAM/RAM ~0.8–1.2 GB",
-    badges: [
-      { text: "เฉพาะภาษาไทย", accent: true },
-      { text: "Typhoon · เร็ว" },
-    ],
-  },
-  "distill-whisper-th-large-v3-q8_0": {
-    sizeLabel: "~874 MB",
-    memoryLabel: "VRAM/RAM ~1.2–1.6 GB",
-    badges: [
-      { text: "เฉพาะภาษาไทย", accent: true },
-      { text: "Distilled · แม่นสูง" },
-    ],
-  },
-  "paxa-poopeyasr-50m-int8": {
-    sizeLabel: "~57 MB",
-    memoryLabel: "RAM ~0.2–0.3 GB (CPU)",
-    badges: [
-      { text: "ไทย + อังกฤษ", accent: true },
-      { text: "ONNX Edge (CPU)" },
-    ],
-  },
-  "typhoon-asr-edge-int8": {
-    sizeLabel: "~44 MB",
-    memoryLabel: "RAM ~0.2–0.3 GB (CPU)",
-    badges: [
-      { text: "เฉพาะภาษาไทย", accent: true },
-      { text: "ONNX Edge (CPU)" },
-    ],
-  },
-  "openthai2.1-asr-edge": {
-    sizeLabel: "~141 MB",
-    memoryLabel: "RAM ~0.3–0.4 GB (CPU)",
-    badges: [
-      { text: "เฉพาะภาษาไทย", accent: true },
-      { text: "ONNX Edge (CPU)" },
-    ],
-  },
-  "visai-openspeech-offline-flash": {
-    sizeLabel: "~1.01 GB (FP32)",
-    memoryLabel: "RAM ~2.0–2.4 GB (CPU)",
-    badges: [
-      { text: "ไทย + อังกฤษ + จีน", accent: true },
-      { text: "ONNX Edge (CPU)" },
-    ],
-  },
+/** Display-only tags; size and memory come from the Rust catalog. */
+const MODEL_BADGES: Record<string, ModelDisplayMeta["badges"]> = {
+  "large-v3-turbo-q5_0": [{ text: "แนะนำ", accent: true }, { text: "ไทยแม่น + เร็ว" }],
+  "small-q5_1": [{ text: "เบา · ประหยัด RAM" }],
+  "large-v3-turbo-q8_0": [{ text: "แม่นสูงสุด · VRAM 4 GB+" }],
+  "typhoon-whisper-turbo-q5_0": [{ text: "เฉพาะภาษาไทย", accent: true }, { text: "Typhoon · เร็ว" }],
+  "distill-whisper-th-large-v3-q8_0": [{ text: "เฉพาะภาษาไทย", accent: true }, { text: "Distilled · แม่นสูง" }],
+  "paxa-poopeyasr-50m-int8": [{ text: "ไทย + อังกฤษ", accent: true }, { text: "ONNX Edge (CPU)" }],
+  "typhoon-asr-edge-int8": [{ text: "เฉพาะภาษาไทย", accent: true }, { text: "ONNX Edge (CPU)" }],
+  "openthai2.1-asr-edge": [{ text: "เฉพาะภาษาไทย", accent: true }, { text: "ONNX Edge (CPU)" }],
+  "visai-openspeech-offline-flash": [{ text: "ไทย + อังกฤษ + จีน", accent: true }, { text: "ONNX Edge (CPU)" }],
 };
 
 export function formatMb(bytes: number): string {
@@ -161,12 +105,16 @@ export function describeRuntimeStatus(info: LocalRuntimeInfo | null): RuntimeSta
 }
 
 export function modelDisplayMeta(model: LocalModelInfo): ModelDisplayMeta {
-  const known = KNOWN_MODEL_META[model.id];
-  if (known) return known;
+  const onnx = (model.engineKind ?? "whisperGgml") !== "whisperGgml";
+  const gb = (model.ramMb / 1000).toFixed(1);
+  // Decimal units, as model hosts list file sizes.
+  const size = model.sizeBytes >= 1e9
+    ? `${(model.sizeBytes / 1e9).toFixed(2)} GB`
+    : `${Math.round(model.sizeBytes / 1e6)} MB`;
   return {
-    sizeLabel: `~${formatMb(model.sizeBytes)}`,
-    memoryLabel: `VRAM/RAM ~${(model.ramMb / 1024).toFixed(1)} GB`,
-    badges: model.recommended ? [{ text: "แนะนำ", accent: true }] : [],
+    sizeLabel: `~${size}`,
+    memoryLabel: onnx ? `RAM ~${gb} GB (CPU)` : `VRAM/RAM ~${gb} GB`,
+    badges: MODEL_BADGES[model.id] ?? (model.recommended ? [{ text: "แนะนำ", accent: true }] : []),
   };
 }
 

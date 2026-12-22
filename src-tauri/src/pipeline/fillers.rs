@@ -11,10 +11,11 @@ fn thai_fillers() -> &'static Regex {
     })
 }
 
+// No "er"/"ah": they are real words ("ห้อง ER", "100 Ah").
 fn english_fillers() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?i)(^|[^A-Za-z-])(?:um+|uh+|uhm+|er+|ah+|hm+)($|[^A-Za-z-])")
+        Regex::new(r"(?i)(^|[^A-Za-z-])(?:um+|uh+|uhm+|hm+)($|[^A-Za-z-])")
             .expect("english fillers regex")
     })
 }
@@ -93,6 +94,11 @@ mod tests {
     #[test]
     fn strips_thai_and_english_fillers() {
         assert_eq!(strip_fillers("อืม สวัสดี um hello"), "สวัสดี hello");
+    }
+
+    #[test]
+    fn keeps_er_and_ah_words() {
+        assert_eq!(strip_fillers("ห้อง ER แบต 100 Ah"), "ห้อง ER แบต 100 Ah");
     }
 
     #[test]

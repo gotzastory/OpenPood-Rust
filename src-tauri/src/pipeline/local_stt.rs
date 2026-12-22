@@ -1,7 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use crate::models::{LocalSttBackend, LocalSttDispatcher, LocalTranscribeRequest, ModelManager};
+use crate::models::{transcribe_local_model, LocalTranscribeRequest, ModelManager};
 use crate::storage::settings::AppSettings;
 
 use super::provider::ProviderRequestError;
@@ -116,9 +116,7 @@ pub async fn transcribe_local(
         Some(settings.language.trim().to_string())
     };
 
-    let engine = LocalSttDispatcher::new(manager);
-    let raw = engine
-        .transcribe(LocalTranscribeRequest {
+    let raw = transcribe_local_model(manager, LocalTranscribeRequest {
             model_id: settings.local_model_id.clone(),
             compute_device: settings.local_compute_device,
             language,

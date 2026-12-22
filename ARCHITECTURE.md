@@ -161,7 +161,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 |---|---|
 | `models/catalog.rs` | Static `CATALOG`, checksums, licenses, `ALLOWED_DOWNLOAD_PREFIXES` |
 | `models/manager.rs` | `ModelManager`: disk check, download, SHA-256 check, one loaded model at a time, idle unload |
-| `models/engine.rs` | `LocalSttBackend` trait, `LocalSttDispatcher`, `WhisperEngine` (Vulkan or CPU), `OnnxEngine` (CPU) |
+| `models/engine.rs` | `transcribe_local_model` (routes by engine kind), `WhisperEngine` (Vulkan or CPU), `OnnxEngine` (CPU) |
 | `models/onnx_paxa.rs`, `models/onnx_fastconformer.rs`, `models/onnx_visai.rs` | Model-specific ONNX code |
 
 **Runtime files**
@@ -188,8 +188,7 @@ Two files outside the facade touch Tauri directly: `windowControls.ts` (window A
 | `dictionary.rs` | `list_dictionary`, `set_dictionary`, `list_corrections`, `set_corrections` |
 | `app_profiles.rs` | `list_app_profiles`, `upsert_app_profile`, `delete_app_profile` |
 | `updater.rs` | `get_update_status`, `check_for_updates`, `download_update`, `install_update`, `get_whats_new`, `ack_whats_new` |
-| `local_models.rs` | `list_local_models`, `download_local_model`, `cancel_local_model_download`, `delete_local_model`, `unload_local_model`, `get_local_runtime_info` |
-| `window.rs` | `open_main_window` |
+| `local_models.rs` | `list_local_models`, `download_local_model`, `cancel_local_model_download`, `delete_local_model`, `get_local_runtime_info` |
 
 **Events** (backend to frontend):
 
@@ -424,7 +423,6 @@ Where to start:
 
 - Move OS-bound code to `platform/` step by step (rule 6.1). macOS and Linux are not supported today; non-Windows branches are stubs.
 - Record the `platform/` rule in a new ADR.
-- Supersede [ADR 0005](architechture/adr/0005-updater-deferred.md). It says the updater is deferred, but the updater is live.
 - Set a Content Security Policy.
 
 ## 13. Glossary

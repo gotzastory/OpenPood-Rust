@@ -9,7 +9,8 @@ use ort::value::Tensor;
 use realfft::{RealFftPlanner, RealToComplex};
 use serde::Deserialize;
 
-use super::engine::OnnxEngine;
+use super::engine::{split_at_quiet, OnnxEngine};
+use super::onnx_fastconformer::build_slaney_mel_filterbank;
 
 pub const SAMPLE_RATE: usize = 16_000;
 const NFFT: usize = 400;
@@ -70,7 +71,7 @@ impl PaxaSessions {
             sess_cut,
             sess_fe,
             sess_sr,
-            mel_fb: build_mel_filterbank(),
+            mel_fb: build_slaney_mel_filterbank(SAMPLE_RATE, NFFT, NMEL),
             hann_win: build_hann_window_periodic(NFFT),
             fft,
         })
@@ -78,7 +79,7 @@ impl PaxaSessions {
 
     pub fn transcribe(&mut self, samples: &[f32], abort: &AtomicBool) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
         if samples.len() < HOP * 2 {
             return Ok(String::new());
@@ -88,9 +89,9 @@ impl PaxaSessions {
         }
 
         let mut parts = Vec::new();
-        for chunk in samples.chunks(MAX_CHUNK_SAMPLES) {
+        for chunk in split_at_quiet(samples, MAX_CHUNK_SAMPLES) {
             if abort.load(Ordering::SeqCst) {
-                return Err("ยกเลิกการทำงานแล้ว".to_string());
+                return Err(crate::runtime::CANCELLED_MSG.to_string());
             }
             if chunk.len() < HOP * 2 {
                 continue;
@@ -106,7 +107,7 @@ impl PaxaSessions {
 
     fn transcribe_chunk(&mut self, wav: &[f32], abort: &AtomicBool) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let (mel, t_frames, n_valid) = extract_mel(wav, &self.mel_fb, &self.hann_win, &self.fft);
@@ -142,7 +143,7 @@ impl PaxaSessions {
         };
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         // Stage 2: pos.fp32.onnx
@@ -160,7 +161,7 @@ impl PaxaSessions {
         };
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         // Stage 3: frame_encoder.int8.onnx
@@ -199,7 +200,7 @@ impl PaxaSessions {
         };
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         // Stage 4: cut.fp32.onnx (syllable boundary detection, offline head_idx = 0)
@@ -247,7 +248,7 @@ impl PaxaSessions {
             .collect();
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         // Stage 5: syllable_reader.int8.onnx
@@ -289,47 +290,6 @@ impl PaxaSessions {
 
         Ok(text.trim().to_string())
     }
-}
-
-fn hz_to_mel_slaney(f: f64) -> f64 {
-    if f >= 1000.0 {
-        15.0 + (f.max(1e-10) / 1000.0).ln() / (6.4_f64.ln() / 27.0)
-    } else {
-        3.0 * f / 200.0
-    }
-}
-
-fn mel_to_hz_slaney(m: f64) -> f64 {
-    if m >= 15.0 {
-        1000.0 * ((6.4_f64.ln() / 27.0) * (m - 15.0)).exp()
-    } else {
-        200.0 * m / 3.0
-    }
-}
-
-/// Slaney-normalized Mel filterbank `[N_BINS, NMEL]` matching `pythaiasr/paxa_poopeyasr.py`.
-pub fn build_mel_filterbank() -> Vec<f32> {
-    let m_min = hz_to_mel_slaney(0.0);
-    let m_max = hz_to_mel_slaney((SAMPLE_RATE as f64) / 2.0);
-    let n_pts = NMEL + 2;
-    let pts: Vec<f64> = (0..n_pts)
-        .map(|i| {
-            let m = m_min + (m_max - m_min) * (i as f64) / ((n_pts - 1) as f64);
-            mel_to_hz_slaney(m)
-        })
-        .collect();
-
-    let mut fb = vec![0.0f32; N_BINS * NMEL];
-    for b in 0..N_BINS {
-        let freq = ((SAMPLE_RATE as f64) / 2.0) * (b as f64) / ((N_BINS - 1) as f64);
-        for m in 0..NMEL {
-            let down = (freq - pts[m]) / (pts[m + 1] - pts[m]);
-            let up = (pts[m + 2] - freq) / (pts[m + 2] - pts[m + 1]);
-            let weight = down.min(up).max(0.0) * (2.0 / (pts[m + 2] - pts[m]));
-            fb[b * NMEL + m] = weight as f32;
-        }
-    }
-    fb
 }
 
 /// Periodic Hann window matching `torch.hann_window(n, periodic=True)`.
@@ -487,7 +447,7 @@ mod tests {
 
     #[test]
     fn mel_filterbank_and_extract_mel_produce_valid_shapes_and_norm() {
-        let fb = build_mel_filterbank();
+        let fb = build_slaney_mel_filterbank(SAMPLE_RATE, NFFT, NMEL);
         assert_eq!(fb.len(), N_BINS * NMEL);
         assert!(fb.iter().all(|v| v.is_finite() && *v >= 0.0));
         assert!(fb.iter().copied().fold(0.0f32, f32::max) > 0.0);

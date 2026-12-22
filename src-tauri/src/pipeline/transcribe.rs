@@ -489,11 +489,6 @@ async fn gemini_transcribe(req: SttRequest<'_>) -> Result<String, ProviderReques
         abort,
         allow_empty,
     } = req;
-    if audio.len() > 18 * 1024 * 1024 {
-        return Err(ProviderRequestError::new(
-            "ไฟล์เสียงใหญ่เกินขีดจำกัดของ Gemini inline upload (~18 MB) — ลองอัดสั้นลง",
-        ));
-    }
     let model = if settings.model.is_empty() {
         "gemini-3.5-flash".to_string()
     } else {
@@ -767,8 +762,8 @@ pub(crate) mod tests {
         // Only the multipart providers validate the mime type.
         let bad = "not a mime";
 
-        let gemini = transcribe_err(GEMINI_API_BASE, "", &big, "audio/wav", true).await;
-        assert!(gemini.contains("Gemini inline upload"), "got: {gemini}");
+        // Gemini takes 100 MB inline, above the app's 50 MiB recording cap.
+        assert_eq!(transcribe_err(GEMINI_API_BASE, "", &big, "audio/wav", true).await, CANCELLED_MSG);
         assert_eq!(transcribe_err(GEMINI_API_BASE, "", &[1], bad, true).await, CANCELLED_MSG);
 
         assert_eq!(transcribe_err(ELEVENLABS_API_BASE, "", &big, bad, true).await, "invalid audio mime");

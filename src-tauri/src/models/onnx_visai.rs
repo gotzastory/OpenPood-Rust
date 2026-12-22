@@ -6,7 +6,7 @@ use ort::session::Session;
 use ort::value::Tensor;
 use serde::Deserialize;
 
-use super::engine::OnnxEngine;
+use super::engine::{split_at_quiet, OnnxEngine};
 use super::onnx_fastconformer::{decode_spm_tokens, parse_spm_pieces};
 
 pub const SAMPLE_RATE: usize = 16_000;
@@ -124,7 +124,7 @@ impl VisaiSessions {
 
     pub fn transcribe(&mut self, samples: &[f32], abort: &AtomicBool) -> Result<String, String> {
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
         if samples.len() < MIN_AUDIO_SAMPLES {
             return Ok(String::new());
@@ -133,9 +133,9 @@ impl VisaiSessions {
         // Join collapsed token IDs across 30s windows and detokenize once so SentencePiece
         // handles word boundaries cleanly at chunk joins (matching VISAI reference runtime).
         let mut all_tokens = Vec::new();
-        for chunk in samples.chunks(MAX_CHUNK_SAMPLES) {
+        for chunk in split_at_quiet(samples, MAX_CHUNK_SAMPLES) {
             if abort.load(Ordering::SeqCst) {
-                return Err("ยกเลิกการทำงานแล้ว".to_string());
+                return Err(crate::runtime::CANCELLED_MSG.to_string());
             }
             if chunk.len() < MIN_AUDIO_SAMPLES {
                 continue;
@@ -145,7 +145,7 @@ impl VisaiSessions {
         }
 
         if abort.load(Ordering::SeqCst) {
-            return Err("ยกเลิกการทำงานแล้ว".to_string());
+            return Err(crate::runtime::CANCELLED_MSG.to_string());
         }
 
         let filtered = visai_filter_token_ids(&all_tokens, self.cfg.text0);
